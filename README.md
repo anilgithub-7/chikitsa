@@ -12,7 +12,7 @@ Each of those is a section below, with what replaced it and how it is tested.
 ```
 FastAPI · SQLAlchemy 2 · Alembic · React 19 + TypeScript
 Ollama (qwen2.5:3b-instruct, llama-guard3:1b)
-155 tests · SQLite for development, Postgres via DATABASE_URL
+171 tests · SQLite for development, Postgres via DATABASE_URL
 ```
 
 ---
@@ -225,7 +225,7 @@ to be rotated, not deleted. (I know: this repository's predecessor shipped one.)
 curl localhost:8000/api/health/
 # {"database":"ok","ollama":"ok","chat_model":"ok","guard_model":"ok"}
 
-cd backend && python -m pytest        # 155 passed
+cd backend && python -m pytest        # 171 passed
 ```
 
 A missing guard model makes `/api/health/` return 503, not a warning: without
@@ -253,7 +253,7 @@ backend/
       grounding.py      does the answer name anyone the records didn't?
     routers/        auth, clinic, agent, health
   alembic/          migrations, generated from the models
-  tests/            155 tests; none of them needs Ollama running
+  tests/            171 tests; none of them needs Ollama running
 frontend/
   src/lib/          api client, auth context, formatting
   src/pages/        overview, assistant, records, directory
