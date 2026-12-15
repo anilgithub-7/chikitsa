@@ -43,7 +43,7 @@ def list_appointments(
     if status_filter:
         stmt = stmt.where(Appointment.status == status_filter)
     if upcoming:
-        stmt = stmt.where(Appointment.scheduled_for >= datetime.now(timezone.utc))
+        stmt = scoping.upcoming(stmt)
 
     count = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
@@ -195,10 +195,7 @@ def summary(db: DbSession, scope: CurrentScope) -> SummaryOut:
     def total(stmt) -> int:
         return db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 
-    upcoming = appts.where(
-        Appointment.scheduled_for >= datetime.now(timezone.utc),
-        Appointment.status == "scheduled",
-    )
+    upcoming = scoping.upcoming(appts)
     return SummaryOut(
         role=scope.role,
         upcoming_appointments=total(upcoming),

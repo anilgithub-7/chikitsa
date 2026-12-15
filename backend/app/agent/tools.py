@@ -79,15 +79,35 @@ def _aware(dt: datetime) -> datetime:
 
 
 def list_appointments(
-    db: Session, scope: Scope, status: str | None = None, limit: Any = 10
+    db: Session, scope: Scope, status: str | None = None, when: str = "all",
+    limit: Any = 10
 ) -> list[dict]:
+    """List the caller's appointments.
+
+    ``when`` is resolved here, in SQL. It used to be absent, and the model was
+    left to work out which rows were still ahead of the caller from the
+    timestamps. Asked "what appointments do I have coming up?", it listed
+    completed visits from six weeks earlier as upcoming -- the rows were
+    correctly scoped and the sentence was still false. Deciding "upcoming" in
+    the query is the same move as deciding "whose rows" in the query.
+    """
     stmt = scoping.appointments(scope)
     if status:
         valid = {s.value for s in AppointmentStatus}
         if status not in valid:
             raise ToolError(f"status must be one of: {', '.join(sorted(valid))}")
         stmt = stmt.where(Appointment.status == status)
-    stmt = stmt.order_by(Appointment.scheduled_for.desc()).limit(_clamp(limit))
+
+    if when not in {"all", "upcoming", "past"}:
+        raise ToolError("when must be one of: all, past, upcoming")
+    if when == "upcoming":
+        # Nearest first: "coming up" means the next one, not the furthest away.
+        stmt = scoping.upcoming(stmt).order_by(Appointment.scheduled_for.asc())
+    elif when == "past":
+        stmt = scoping.already_happened(stmt).order_by(Appointment.scheduled_for.desc())
+    else:
+        stmt = stmt.order_by(Appointment.scheduled_for.desc())
+    stmt = stmt.limit(_clamp(limit))
     return [
         {
             "id": a.id,
@@ -227,13 +247,13 @@ def list_doctor_availability(
     if not db.scalar(select(func.count()).select_from(Doctor).where(Doctor.id == did)):
         raise ToolError(f"no doctor with id {did}")
 
+    # A taken slot is exactly an upcoming appointment for that doctor, so this
+    # uses the same definition as the dashboard and the list endpoint rather
+    # than restating it. Deliberately not scoped to the caller: it returns
+    # times only, never who holds them, which is what booking needs.
     stmt = (
-        select(Appointment.scheduled_for)
-        .where(
-            Appointment.doctor_id == did,
-            Appointment.status == AppointmentStatus.SCHEDULED.value,
-            Appointment.scheduled_for >= datetime.now(timezone.utc),
-        )
+        scoping.upcoming(select(Appointment.scheduled_for))
+        .where(Appointment.doctor_id == did)
         .order_by(Appointment.scheduled_for)
         .limit(_clamp(limit, 20, 100))
     )
@@ -340,6 +360,15 @@ REGISTRY: dict[str, Tool] = {
                     "type": "string",
                     "enum": ["scheduled", "completed", "cancelled", "no_show"],
                     "description": "Optional filter.",
+                },
+                "when": {
+                    "type": "string",
+                    "enum": ["all", "upcoming", "past"],
+                    "description": (
+                        "Use 'upcoming' for questions about future or coming "
+                        "appointments, 'past' for previous visits. Filtered in the "
+                        "query, so do not judge from the dates yourself."
+                    ),
                 },
                 "limit": _LIMIT,
             }),

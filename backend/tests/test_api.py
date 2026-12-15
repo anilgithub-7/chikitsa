@@ -286,3 +286,46 @@ def test_health_is_public_and_reports_each_dependency(client, db):
     body = r.json()
     assert set(body) == {"database", "ollama", "chat_model", "guard_model"}
     assert body["database"] == "ok"
+
+
+# --- one definition of "upcoming" ---------------------------------------------
+#
+# The list endpoint tested only the date and the dashboard also tested the
+# status, so a cancelled future appointment was upcoming in one and not the
+# other. A patient reading both saw two different answers to one question.
+
+
+def test_list_and_summary_agree_on_upcoming(signed_in, db, clinic):
+    c = signed_in(clinic["pat_a"].user)
+    listed = c.get("/api/appointments/?upcoming=true").json()
+    summary = c.get("/api/summary/").json()
+    assert listed["count"] == summary["upcoming_appointments"]
+
+
+def test_a_cancelled_future_appointment_is_upcoming_in_neither(signed_in, db, clinic):
+    from app.models import AppointmentStatus
+    clinic["appt_a"].status = AppointmentStatus.CANCELLED.value
+    db.commit()
+
+    c = signed_in(clinic["pat_a"].user)
+    listed = c.get("/api/appointments/?upcoming=true").json()
+    summary = c.get("/api/summary/").json()
+    assert listed["count"] == 0
+    assert summary["upcoming_appointments"] == 0
+
+
+def test_upcoming_is_defined_in_exactly_one_place():
+    """Guards against a second copy of the rule drifting from the first."""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent / "app"
+    pattern = re.compile(r"scheduled_for\s*>=")
+    hits = [
+        f"{p.relative_to(root)}:{i}"
+        for p in root.rglob("*.py")
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if pattern.search(line)
+    ]
+    assert hits == ["scoping.py:" + hits[0].split(":")[1]], (
+        f"'upcoming' is tested in more than one place: {hits}"
+    )

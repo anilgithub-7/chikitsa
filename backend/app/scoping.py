@@ -18,6 +18,7 @@ clause is not.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, selectinload
@@ -149,3 +150,29 @@ def patients(scope: Scope) -> Select:
             .distinct()
         )
     return stmt.where(Patient.id == scope.patient_id)
+
+
+def upcoming(stmt: Select) -> Select:
+    """Narrow an appointment query to appointments that have not happened yet.
+
+    One definition, used by the list endpoint, the dashboard summary and the
+    agent's tool. It lived in two places once and they disagreed: the list
+    endpoint tested only the date, so a *cancelled* future appointment counted
+    as upcoming there and not on the dashboard. A patient reading both saw two
+    different numbers for the same question.
+
+    Cancelled and no-show appointments are not upcoming. They are in the past
+    in the only sense a patient cares about: nobody is going to see them.
+    """
+    return stmt.where(
+        Appointment.scheduled_for >= datetime.now(timezone.utc),
+        Appointment.status == "scheduled",
+    )
+
+
+def already_happened(stmt: Select) -> Select:
+    """The complement: anything not still ahead of the caller."""
+    return stmt.where(
+        (Appointment.scheduled_for < datetime.now(timezone.utc))
+        | (Appointment.status != "scheduled")
+    )

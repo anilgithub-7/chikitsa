@@ -174,15 +174,22 @@ def seed(db: Session, password: str) -> dict[str, int]:
     admin = upsert_user(db, "clinic.admin", "Clinic", "Admin", Role.ADMIN.value, password)
     db.flush()
 
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
     made = 0
     for p_ix, d_ix, days, status, reason, disease, medicine, dosage, duration in RECORDS:
         when = now + timedelta(days=days, hours=(p_ix + d_ix) % 6 + 9)
+        # Match on the record's natural key, not on ``scheduled_for``. The
+        # timestamp is computed from "now", so on a second run it lands at a
+        # different time and an equality test on it never matches -- which is
+        # how a seed documented as idempotent quietly doubled every
+        # appointment each time it ran.
         existing = db.scalar(
             select(Appointment).where(
                 Appointment.patient_id == patients[p_ix].id,
                 Appointment.doctor_id == doctors[d_ix].id,
-                Appointment.scheduled_for == when,
+                Appointment.reason == (reason or ""),
             )
         )
         if existing is not None:

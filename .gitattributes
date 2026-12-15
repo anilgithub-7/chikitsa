@@ -1,0 +1,17 @@
+# Normalise line endings for text, and keep binaries byte-exact. Without this,
+# core.autocrlf rewrites LF to CRLF inside binary files on checkout.
+* text=auto
+
+*.pdf  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.db    binary
+*.sqlite3 binary

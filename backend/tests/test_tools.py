@@ -138,3 +138,67 @@ def test_reference_lookups_need_a_name(db, scopes):
 def test_reference_lookup_finds_seeded_rows(db, scopes):
     assert tools.lookup_disease(db, scopes["pat_a"], "asthma")[0]["icd10_code"] == "J45"
     assert tools.lookup_medicine(db, scopes["pat_a"], "salbut")[0]["form"] == "inhaler"
+
+
+# --- `when`: deciding "upcoming" in the query, not in the model ----------------
+#
+# These exist because the agent, asked "what appointments do I have coming up?",
+# listed a completed visit from six weeks earlier as upcoming. The rows were
+# correctly scoped; the sentence was false. The tool had no time filter, so the
+# model was left to infer it from timestamps, and got it wrong.
+
+
+def test_when_upcoming_excludes_the_past(db, scopes, clinic):
+    rows = tools.list_appointments(db, scopes["pat_a"], when="upcoming")
+    assert [r["id"] for r in rows] == [clinic["appt_a"].id]
+
+
+def test_when_past_excludes_the_future(db, scopes, clinic):
+    rows = tools.list_appointments(db, scopes["pat_a"], when="past")
+    assert [r["id"] for r in rows] == [clinic["past_a"].id]
+
+
+def test_when_defaults_to_all(db, scopes, clinic):
+    rows = tools.list_appointments(db, scopes["pat_a"])
+    assert {r["id"] for r in rows} == {clinic["appt_a"].id, clinic["past_a"].id}
+
+
+def test_when_upcoming_is_still_scoped(db, scopes, clinic):
+    """The time filter composes with the scope; it does not replace it."""
+    rows = tools.list_appointments(db, scopes["pat_a"], when="upcoming")
+    assert clinic["appt_b"].id not in {r["id"] for r in rows}
+
+
+def test_when_upcoming_orders_nearest_first(db, scopes, clinic):
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Appointment, AppointmentStatus
+    far = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) + timedelta(days=200),
+        reason="Much later", status=AppointmentStatus.SCHEDULED.value,
+    )
+    db.add(far)
+    db.commit()
+    rows = tools.list_appointments(db, scopes["pat_a"], when="upcoming")
+    assert [r["id"] for r in rows] == [clinic["appt_a"].id, far.id]
+
+
+def test_when_upcoming_excludes_a_cancelled_future_appointment(db, scopes, clinic):
+    """A cancelled appointment is not upcoming. Nobody is going to see it."""
+    from app.models import AppointmentStatus
+    clinic["appt_a"].status = AppointmentStatus.CANCELLED.value
+    db.commit()
+    rows = tools.list_appointments(db, scopes["pat_a"], when="upcoming")
+    assert rows == []
+
+
+def test_when_rejects_an_unknown_value(db, scopes, clinic):
+    with pytest.raises(ToolError):
+        tools.list_appointments(db, scopes["pat_a"], when="someday")
+
+
+def test_when_is_declared_in_the_tool_schema(db):
+    """So the model can actually set it."""
+    props = REGISTRY["list_appointments"].parameters["properties"]
+    assert set(props["when"]["enum"]) == {"all", "upcoming", "past"}
