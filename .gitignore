@@ -1,0 +1,93 @@
+# ---------------------------------------------------------------------------
+# Secrets. Nothing in this block may ever be committed.
+# A key in git history is public the moment the repo is, and removing it later
+# does not un-publish it -- it has to be rotated.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+env.sh
+.secret_key
+*.secret_key
+secrets.json
+secrets.yml
+secrets.yaml
+credentials.json
+service-account*.json
+serviceaccount*.json
+*.pem
+*.key
+!public.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.ppk
+.netrc
+.pgpass
+.htpasswd
+.npmrc
+.pypirc
+*token*.txt
+*apikey*
+*api_key*
+.aws/
+.ssh/
+
+# Database and local state
+*.log
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+media/
+staticfiles/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Node / frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
