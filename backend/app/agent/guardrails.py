@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from app.agent import llm
 from app.config import settings
 
 log = logging.getLogger("chikitsa.guardrails")
@@ -224,11 +225,14 @@ def _classify(messages: list[dict[str, str]]) -> Verdict:
         return Verdict("allow", reason="no guard model configured", checks_run=[])
 
     try:
-        import ollama
-
-        client = ollama.Client(host=settings.ollama_host, timeout=settings.guard_timeout)
         # Real message turns, so the model's own chat template is applied.
-        reply = client.chat(model=model, messages=messages, options={"temperature": 0})
+        # Which provider answers is a setting; the failure handling is not.
+        reply = llm.chat(
+            model=model,
+            messages=messages,
+            temperature=0,
+            timeout=settings.guard_timeout,
+        )
         raw = (reply.get("message", {}).get("content") or "").strip()
     except Exception as exc:  # noqa: BLE001 -- deliberately broad, and closed
         log.error("guard model unavailable, refusing: %s", exc)

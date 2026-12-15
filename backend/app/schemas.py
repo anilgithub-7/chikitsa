@@ -237,6 +237,6 @@ class ToolListOut(BaseModel):
 
 class HealthOut(BaseModel):
     database: str
-    ollama: str
+    provider: str
     chat_model: str
     guard_model: str

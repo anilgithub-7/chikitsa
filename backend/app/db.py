@@ -19,8 +19,25 @@ class Base(DeclarativeBase):
     pass
 
 
+def normalise_url(url: str) -> str:
+    """Make a hosting provider's connection string usable by SQLAlchemy.
+
+    Render, Heroku and several others hand out ``postgres://``. SQLAlchemy
+    removed that alias, so it fails at import with "Can't load plugin:
+    sqlalchemy.dialects:postgres" -- a boot crash, several deploys in, that
+    looks nothing like the misspelling it is. ``postgresql://`` alone is also
+    not enough here: the driver installed is psycopg 3, and the bare prefix
+    selects psycopg2.
+    """
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
 def build_engine(url: str | None = None):
-    url = url or settings.database_url
+    url = normalise_url(url or settings.database_url)
     if url.startswith("sqlite"):
         in_memory = ":memory:" in url
         return create_engine(

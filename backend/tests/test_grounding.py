@@ -88,12 +88,17 @@ def test_suppressed_answer_explains_the_boundary(db, scopes, monkeypatch, clinic
     )
 
     class Fake:
+        # Counts on the class, not the instance: the client is constructed per
+        # call, so an instance counter would reset every round and the fake
+        # would hand back a tool call forever.
+        n = 0
+
         def __init__(self, **kw):
-            self.n = 0
+            pass
 
         def chat(self, model, messages, tools=None, options=None):
-            self.n += 1
-            if self.n == 1:
+            Fake.n += 1
+            if Fake.n == 1:
                 return {"message": {"content": "", "tool_calls": [
                     {"function": {"name": "list_prescriptions", "arguments": {}}}
                 ]}}
@@ -125,12 +130,14 @@ def test_suppressed_answer_is_not_re_checked_by_the_classifier(db, scopes, monke
     )
 
     class Fake:
+        n = 0
+
         def __init__(self, **kw):
-            self.n = 0
+            pass
 
         def chat(self, model, messages, tools=None, options=None):
-            self.n += 1
-            if self.n == 1:
+            Fake.n += 1
+            if Fake.n == 1:
                 return {"message": {"content": "", "tool_calls": [
                     {"function": {"name": "list_prescriptions", "arguments": {}}}
                 ]}}

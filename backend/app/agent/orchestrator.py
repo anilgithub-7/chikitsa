@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent import llm
 from app.config import settings
 
 from app.agent import grounding, guardrails
@@ -151,21 +152,6 @@ class Orchestrator:
     # -- the loop ----------------------------------------------------------
 
     def _answer(self, question: str, history: list[dict[str, str]]) -> AgentResult:
-        import ollama
-
-        try:
-            client = ollama.Client(
-                host=settings.ollama_host, timeout=settings.agent_timeout
-            )
-        except Exception as exc:  # noqa: BLE001
-            # Constructing the client can fail on a bad host or a DNS problem.
-            # It has to be caught here: an exception escaping _answer would
-            # skip check_output and return a 500 instead of a safe message.
-            log.error("could not reach the model host: %s", exc)
-            return AgentResult(
-                answer="The assistant is unavailable right now. Please try again.",
-            )
-
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT.format(who=self.scope.describe())},
             *[{"role": m["role"], "content": m["content"]} for m in history[-8:]],
@@ -177,13 +163,18 @@ class Orchestrator:
 
         for round_no in range(1, self.max_rounds + 1):
             try:
-                reply = client.chat(
+                reply = llm.chat(
                     model=self.model,
                     messages=messages,
                     tools=schemas,
-                    options={"temperature": 0.1},
+                    temperature=0.1,
+                    timeout=settings.agent_timeout,
                 )
             except Exception as exc:  # noqa: BLE001
+                # Includes ModelUnavailable, which covers a bad host, a missing
+                # API key and a provider error alike. It must be caught here:
+                # an exception escaping _answer would skip check_output and
+                # return a 500 instead of a safe message.
                 log.error("chat model failed: %s", exc)
                 return AgentResult(
                     answer="The assistant is unavailable right now. Please try again.",
@@ -214,6 +205,7 @@ class Orchestrator:
                 messages.append({
                     "role": "tool",
                     "name": executed.name,
+                    "tool_call_id": call.get("id") or executed.name,
                     "content": json.dumps(
                         executed.result if executed.ok else {"error": executed.error},
                         default=str,

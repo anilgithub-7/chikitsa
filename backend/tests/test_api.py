@@ -284,7 +284,7 @@ def test_health_is_public_and_reports_each_dependency(client, db):
     r = client.get("/api/health/")
     assert r.status_code in (200, 503)
     body = r.json()
-    assert set(body) == {"database", "ollama", "chat_model", "guard_model"}
+    assert set(body) == {"database", "provider", "chat_model", "guard_model"}
     assert body["database"] == "ok"
 
 

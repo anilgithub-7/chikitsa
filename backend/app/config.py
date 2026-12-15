@@ -26,7 +26,16 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # "ollama" runs the models on this machine; "openai" talks to any
+    # OpenAI-compatible endpoint (Groq, OpenRouter, Together, OpenAI). The
+    # second is what makes the backend deployable: the two local models are
+    # ~3.5 GB of weights and no free host will run them.
+    model_provider: str = "ollama"
+
     ollama_host: str = "http://localhost:11434"
+    openai_base_url: str = "https://api.groq.com/openai/v1"
+    openai_api_key: str = ""
+
     chat_model: str = "qwen2.5:3b-instruct"
     guard_model: str = "llama-guard3:1b"
     guard_timeout: float = 45.0
