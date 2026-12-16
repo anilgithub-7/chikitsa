@@ -219,24 +219,40 @@ the response, and restart `npm run dev` — Vite reads `.env` only at startup.
 
 ### "Can't reach the API" — the two causes
 
-`fetch` raises the same error for a server that isn't there and for a request
-the browser refused to send, so the message names both. They are told apart in
-one place: **the browser console.** A CORS block is logged there in full; a
-dead server is not.
+**Do not trust the console here.** A `POST` carrying JSON is preflighted, so
+when nothing is listening the browser reports the *preflight* failing:
 
-| What you see in the console | Cause | Fix |
+> Access to fetch at 'http://localhost:8000/…' has been **blocked by CORS
+> policy**: Response to preflight request doesn't pass access control check.
+
+No policy was involved. The connection was refused. A dead backend and a real
+CORS rejection produce the same wording, which is a good way to spend an hour
+on the wrong problem.
+
+The app now works it out for you — on failure it sends a `no-cors` GET to
+`/api/health/`, which is a simple request and so is sent without a preflight.
+If that resolves, the server is up and the problem is genuinely CORS; if it
+rejects, nothing is listening. The message tells you which.
+
+By hand, one command settles it:
+
+```bash
+curl localhost:8000/api/health/
+```
+
+| Result | Cause | Fix |
 |---|---|---|
-| `ERR_CONNECTION_REFUSED` | Nothing is listening | Start the backend. `curl localhost:8000/api/health/` confirms it |
-| `blocked by CORS policy` | It is running, the browser refused the response | Add the page's origin to `CORS_ORIGINS`, restart uvicorn |
+| No output | Nothing is listening | `cd backend && uvicorn app.main:app --reload` |
+| JSON, and the browser still fails | Genuinely CORS | Add the page's origin to `CORS_ORIGINS`, restart uvicorn |
+| `{"guard_model":"missing"}` or 503 | Backend up, model absent | `ollama list`, then pull what `CHAT_MODEL` and `GUARD_MODEL` name |
 
 With `DEBUG=1` the backend accepts `localhost` and `127.0.0.1` on **any** port,
-so the second row should not happen in development. It is the common failure
-when Vite moves to 5174 because 5173 was taken. With `DEBUG=0` the explicit
+so the middle row should not happen in development — it was the common failure
+when Vite moved to 5174 because 5173 was taken. With `DEBUG=0` the explicit
 `CORS_ORIGINS` list applies and the origin must match exactly.
 
-If `/api/health/` returns 503, the backend is up but a model is missing — run
-`ollama list` and pull whatever `CHAT_MODEL` and `GUARD_MODEL` name. Registering
-an account does not need a model; chatting does.
+Registering an account does not need a model, so a 503 from `/api/health/`
+does not stop you signing up — it stops you chatting.
 
 ### Sending this to someone else
 

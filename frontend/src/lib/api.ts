@@ -47,6 +47,40 @@ function readMessage(detail: unknown): string {
   return "";
 }
 
+/**
+ * Work out *why* a request could not be made, and say so.
+ *
+ * `fetch` rejects with the same opaque TypeError whether nothing is listening
+ * or the browser refused a CORS preflight, and the console wording does not
+ * separate them either: a POST carrying JSON is preflighted, so a refused
+ * connection is reported as "blocked by CORS policy" even though no policy
+ * was involved. People then restart a backend that was never the problem.
+ *
+ * A `no-cors` GET distinguishes them. It is a simple request, so it is sent
+ * without a preflight and resolves to an opaque response whenever the server
+ * is reachable -- regardless of what CORS headers come back. So:
+ *
+ *   probe resolves  ->  the server is up; this is genuinely CORS
+ *   probe rejects   ->  nothing is listening
+ */
+async function diagnose(): Promise<string> {
+  const start = `Can't reach the API at ${BASE}.`;
+  try {
+    await fetch(`${BASE}/api/health/`, { mode: "no-cors", cache: "no-store" });
+  } catch {
+    return (
+      `${start} Nothing is listening there. Start it with: ` +
+      `cd backend && uvicorn app.main:app --reload`
+    );
+  }
+  return (
+    `${start} The server is running, but it refused this page's origin ` +
+    `(${window.location.origin}). Add that origin to CORS_ORIGINS in the ` +
+    `root .env and restart uvicorn -- or set DEBUG=1, which accepts any ` +
+    `localhost port.`
+  );
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (init.body) headers["Content-Type"] = "application/json";
@@ -57,17 +91,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     response = await fetch(`${BASE}${path}`, { ...init, headers });
   } catch {
-    // fetch throws the same TypeError for a dead server and for a blocked
-    // CORS preflight, so name both -- saying only "is it running?" sends
-    // people to restart a backend that was never the problem.
-    throw new ApiError(
-      0,
-      `Can't reach the API at ${BASE}. Either the backend isn't running ` +
-        `(start it with: cd backend && uvicorn app.main:app --reload), or ` +
-        `this page's origin (${window.location.origin}) is not in ` +
-        `CORS_ORIGINS in the root .env. Check the browser console: a CORS ` +
-        `block is logged there, a dead server is not.`,
-    );
+    throw new ApiError(0, await diagnose());
   }
 
   if (response.status === 204) return undefined as T;
