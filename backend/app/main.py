@@ -30,12 +30,20 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
 )
 
+# In development, accept localhost on any port. Vite silently moves to 5174
+# when 5173 is taken, and a blocked preflight surfaces in the browser as a
+# network error -- so a fresh clone reports "the backend isn't running" while
+# the backend is running perfectly. Production keeps the explicit list.
+_cors: dict = {"allow_origins": settings.origins}
+if settings.debug:
+    _cors = {"allow_origin_regex": r"https?://(localhost|127\.0\.0\.1)(:\d+)?"}
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    **_cors,
 )
 
 app.include_router(auth.router)

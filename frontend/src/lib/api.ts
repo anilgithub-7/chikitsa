@@ -8,6 +8,11 @@
  * enabled alongside TokenAuthentication.
  */
 
+/**
+ * Override with VITE_API_BASE in frontend/.env when the backend is not on
+ * 8000 — see .env.example. The default matches the README's `uvicorn
+ * app.main:app --reload`, which binds 8000.
+ */
 const BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
 const TOKEN_KEY = "chikitsa.token";
 
@@ -52,7 +57,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     response = await fetch(`${BASE}${path}`, { ...init, headers });
   } catch {
-    throw new ApiError(0, "Can't reach the server. Is the backend running on port 8000?");
+    // fetch throws the same TypeError for a dead server and for a blocked
+    // CORS preflight, so name both -- saying only "is it running?" sends
+    // people to restart a backend that was never the problem.
+    throw new ApiError(
+      0,
+      `Can't reach the API at ${BASE}. Either the backend isn't running ` +
+        `(start it with: cd backend && uvicorn app.main:app --reload), or ` +
+        `this page's origin (${window.location.origin}) is not in ` +
+        `CORS_ORIGINS in the root .env. Check the browser console: a CORS ` +
+        `block is logged there, a dead server is not.`,
+    );
   }
 
   if (response.status === 204) return undefined as T;

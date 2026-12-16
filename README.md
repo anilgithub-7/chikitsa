@@ -206,6 +206,45 @@ uvicorn app.main:app --reload
 cd frontend && npm install && npm run dev     # http://localhost:5173
 ```
 
+The front end expects the API on `http://localhost:8000`, which is where
+`uvicorn app.main:app --reload` binds. If that port is taken, start the backend
+elsewhere and tell the front end where it went:
+
+```bash
+echo "VITE_API_BASE=http://localhost:8010" > frontend/.env   # see frontend/.env.example
+```
+
+Add the same origin to `CORS_ORIGINS` in the root `.env`, or the browser blocks
+the response, and restart `npm run dev` — Vite reads `.env` only at startup.
+
+### "Can't reach the API" — the two causes
+
+`fetch` raises the same error for a server that isn't there and for a request
+the browser refused to send, so the message names both. They are told apart in
+one place: **the browser console.** A CORS block is logged there in full; a
+dead server is not.
+
+| What you see in the console | Cause | Fix |
+|---|---|---|
+| `ERR_CONNECTION_REFUSED` | Nothing is listening | Start the backend. `curl localhost:8000/api/health/` confirms it |
+| `blocked by CORS policy` | It is running, the browser refused the response | Add the page's origin to `CORS_ORIGINS`, restart uvicorn |
+
+With `DEBUG=1` the backend accepts `localhost` and `127.0.0.1` on **any** port,
+so the second row should not happen in development. It is the common failure
+when Vite moves to 5174 because 5173 was taken. With `DEBUG=0` the explicit
+`CORS_ORIGINS` list applies and the origin must match exactly.
+
+If `/api/health/` returns 503, the backend is up but a model is missing — run
+`ollama list` and pull whatever `CHAT_MODEL` and `GUARD_MODEL` name. Registering
+an account does not need a model; chatting does.
+
+### Sending this to someone else
+
+Send them the repository, not your `.env`. That file holds **your**
+`SECRET_KEY`, and a key that has been pasted into a chat is a key that has to
+be rotated. `.env.example` is committed for exactly this reason — they run
+`cp .env.example .env` and generate their own key with the command inside it.
+
 API docs are at `http://localhost:8000/api/docs`.
 
 `app/seed.py` refuses to invent a password. A default would end up committed,
