@@ -243,6 +243,7 @@ curl localhost:8000/api/health/
 | Result | Cause | Fix |
 |---|---|---|
 | No output | Nothing is listening | `cd backend && uvicorn app.main:app --reload` |
+| `curl` works, the browser does not | `localhost` is resolving to IPv6 — see below | Use `http://127.0.0.1:8000`, which is the default |
 | JSON, and the browser still fails | Genuinely CORS | Add the page's origin to `CORS_ORIGINS`, restart uvicorn |
 | `{"guard_model":"missing"}` or 503 | Backend up, model absent | `ollama list`, then pull what `CHAT_MODEL` and `GUARD_MODEL` name |
 
@@ -253,6 +254,28 @@ when Vite moved to 5174 because 5173 was taken. With `DEBUG=0` the explicit
 
 Registering an account does not need a model, so a 503 from `/api/health/`
 does not stop you signing up — it stops you chatting.
+
+### The `localhost` trap
+
+**`localhost` is not the same address as `127.0.0.1`.** It is a name, and on
+Windows and many Linux setups it resolves to **`::1` before `127.0.0.1`**.
+uvicorn binds `127.0.0.1` — its default — so a browser asking for
+`http://localhost:8000` is refused by a backend that is running perfectly.
+
+`--host ::` does not fix it on Windows, where `IPV6_V6ONLY` is set and an IPv6
+bind then refuses IPv4. Measured on this machine:
+
+| uvicorn bind | `127.0.0.1:8000` | `[::1]:8000` |
+|---|---|---|
+| `--host 127.0.0.1` (default) | 200 | refused |
+| `--host ::` | refused | 200 |
+
+The cruel part is that it looks like a CORS problem and `curl` disagrees with
+the browser, because a shell that prefers IPv4 connects fine.
+
+**So the front end defaults to `http://127.0.0.1:8000`, not `localhost`.** An
+IP literal has no name to resolve and no address family to get wrong. If you
+change `VITE_API_BASE`, prefer an IP literal for the same reason.
 
 ### Sending this to someone else
 

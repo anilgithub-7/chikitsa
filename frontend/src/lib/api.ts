@@ -9,11 +9,19 @@
  */
 
 /**
- * Override with VITE_API_BASE in frontend/.env when the backend is not on
- * 8000 — see .env.example. The default matches the README's `uvicorn
- * app.main:app --reload`, which binds 8000.
+ * 127.0.0.1, not localhost, and that is deliberate.
+ *
+ * On Windows and many Linux setups `localhost` resolves to ::1 before
+ * 127.0.0.1, while uvicorn binds 127.0.0.1 only -- its default, and what
+ * `--host ::` cannot fix, because Windows sets IPV6_V6ONLY and an IPv6 bind
+ * then refuses IPv4. So a browser asking for http://localhost:8000 can be
+ * refused by a backend that is running perfectly, and curl from a shell that
+ * happens to prefer IPv4 will say everything is fine.
+ *
+ * An IP literal skips name resolution, so there is no address family to get
+ * wrong. Override with VITE_API_BASE in frontend/.env -- see .env.example.
  */
-const BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
+const BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
 const TOKEN_KEY = "chikitsa.token";
 
 export const token = {
@@ -65,19 +73,36 @@ function readMessage(detail: unknown): string {
  */
 async function diagnose(): Promise<string> {
   const start = `Can't reach the API at ${BASE}.`;
+
+  // If the base is a hostname rather than an IP literal, name resolution is
+  // in play and "refused" may mean the wrong address family, not a dead
+  // server. Say so, because curl can disagree with the browser here.
+  const byName = /^https?:\/\/(?!\d|\[)/.test(BASE);
+  const ipv6Note = byName
+    ? ` Note the host is a name: if it resolves to ::1 first and the backend` +
+      ` is bound to 127.0.0.1 (uvicorn's default), the browser is refused` +
+      ` while curl succeeds. Try http://127.0.0.1:8000 in VITE_API_BASE.`
+    : "";
+
   try {
     await fetch(`${BASE}/api/health/`, { mode: "no-cors", cache: "no-store" });
   } catch {
     return (
-      `${start} Nothing is listening there. Start it with: ` +
-      `cd backend && uvicorn app.main:app --reload`
+      `${start} Nothing answered there. Start the backend with: ` +
+      `cd backend && uvicorn app.main:app --reload${ipv6Note}`
     );
   }
+
+  // The probe reached something, so the address is right. A no-cors GET is
+  // not preflighted, though, so this does not *prove* the real failure was
+  // CORS -- it is the likeliest remaining cause, and it is the one with a
+  // fix the reader can act on.
   return (
-    `${start} The server is running, but it refused this page's origin ` +
-    `(${window.location.origin}). Add that origin to CORS_ORIGINS in the ` +
-    `root .env and restart uvicorn -- or set DEBUG=1, which accepts any ` +
-    `localhost port.`
+    `${start} Something is listening, so the most likely cause is that the ` +
+    `server refused this page's origin (${window.location.origin}). Add it ` +
+    `to CORS_ORIGINS in the root .env and restart uvicorn, or set DEBUG=1, ` +
+    `which accepts any localhost port. If CORS is already correct, check ` +
+    `the Network tab for the OPTIONS request.${ipv6Note}`
   );
 }
 
