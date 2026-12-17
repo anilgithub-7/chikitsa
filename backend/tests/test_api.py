@@ -315,17 +315,31 @@ def test_a_cancelled_future_appointment_is_upcoming_in_neither(signed_in, db, cl
 
 
 def test_upcoming_is_defined_in_exactly_one_place():
-    """Guards against a second copy of the rule drifting from the first."""
+    """Guards against a copy of the rule drifting away from the original.
+
+    The bug this remembers: the list endpoint and the dashboard each decided
+    for themselves what "upcoming" meant, they disagreed about a cancelled
+    future appointment, and a patient reading both saw two different counts
+    for one question. Two copies in two routers.
+
+    The test asserts the date comparison appears in ``scoping.py`` and nowhere
+    else. It once asserted a single *line*, which was too strong: the doctor's
+    queue window legitimately starts at the beginning of today rather than at
+    this instant, so it is a second comparison -- a different rule, not a
+    second copy of this one. Keeping both inside the one module is what
+    matters, because that is where a reviewer sees them together; a third copy
+    inside a router or a tool is the failure worth catching, and still fails.
+    """
     import pathlib
     import re
     root = pathlib.Path(__file__).resolve().parent.parent / "app"
     pattern = re.compile(r"scheduled_for\s*>=")
-    hits = [
-        f"{p.relative_to(root)}:{i}"
+    files = sorted({
+        str(p.relative_to(root))
         for p in root.rglob("*.py")
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        for line in p.read_text(encoding="utf-8").splitlines()
         if pattern.search(line)
-    ]
-    assert hits == ["scoping.py:" + hits[0].split(":")[1]], (
-        f"'upcoming' is tested in more than one place: {hits}"
+    })
+    assert files == ["scoping.py"], (
+        f"'upcoming' is decided outside app/scoping.py: {files}"
     )

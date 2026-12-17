@@ -32,9 +32,23 @@ class Role(str, enum.Enum):
 
 class AppointmentStatus(str, enum.Enum):
     SCHEDULED = "scheduled"
+    CONFIRMED = "confirmed"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
     NO_SHOW = "no_show"
+
+
+#: The statuses that still hold the slot.
+#:
+#: A doctor confirming an appointment must not release it for someone else to
+#: book, and must not make it vanish from the patient's "upcoming" list. Both
+#: the partial unique index below and ``scoping.upcoming`` read this, so the
+#: two cannot disagree -- they did once, over cancelled appointments, and a
+#: patient saw two different counts for the same question.
+ACTIVE_APPOINTMENT_STATUSES = (
+    AppointmentStatus.SCHEDULED.value,
+    AppointmentStatus.CONFIRMED.value,
+)
 
 
 class User(Base):
@@ -156,15 +170,15 @@ class Medicine(Base):
 class Appointment(Base):
     __tablename__ = "appointments"
     __table_args__ = (
-        # Two people cannot hold the same scheduled slot with the same doctor.
+        # Two people cannot hold the same live slot with the same doctor.
         # A partial index is what settles the race: a cancelled appointment
-        # must not block the slot being rebooked.
+        # must not block the slot being rebooked, while a confirmed one must.
         Index(
             "one_scheduled_appointment_per_doctor_slot",
             "doctor_id", "scheduled_for",
             unique=True,
-            sqlite_where=Column("status") == "scheduled",
-            postgresql_where=Column("status") == "scheduled",
+            sqlite_where=Column("status").in_(ACTIVE_APPOINTMENT_STATUSES),
+            postgresql_where=Column("status").in_(ACTIVE_APPOINTMENT_STATUSES),
         ),
         Index("ix_appointments_patient_when", "patient_id", "scheduled_for"),
         Index("ix_appointments_doctor_when", "doctor_id", "scheduled_for"),
@@ -178,6 +192,10 @@ class Appointment(Base):
         String(16), default=AppointmentStatus.SCHEDULED, index=True
     )
     reason: Mapped[str] = mapped_column(String(300), default="")
+    # What the doctor wrote during the consultation. Free text, deliberately:
+    # a note is not a diagnosis, and forcing it into coded fields is how
+    # clinical software ends up with everything typed into "other".
+    visit_notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     patient: Mapped[Patient] = relationship(back_populates="appointments")
@@ -196,10 +214,16 @@ class Diagnosis(Base):
     )
     disease_id: Mapped[int] = mapped_column(ForeignKey("diseases.id"))
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Who recorded it. Nullable because the seeded history predates any
+    # session: a row with no author is historical, not anonymous.
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     appointment: Mapped[Appointment] = relationship(back_populates="diagnosis")
     disease: Mapped[Disease] = relationship()
+    created_by: Mapped[User | None] = relationship()
     prescriptions: Mapped[list[Prescription]] = relationship(
         back_populates="diagnosis", cascade="all, delete-orphan"
     )
@@ -213,9 +237,13 @@ class Prescription(Base):
     medicine_id: Mapped[int] = mapped_column(ForeignKey("medicines.id"))
     dosage: Mapped[str] = mapped_column(String(120))
     duration_days: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     diagnosis: Mapped[Diagnosis] = relationship(back_populates="prescriptions")
     medicine: Mapped[Medicine] = relationship()
+    created_by: Mapped[User | None] = relationship()
 
 
 class AuthToken(Base):

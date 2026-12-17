@@ -91,6 +91,10 @@ class AppointmentOut(BaseModel):
     scheduled_for: datetime
     status: str
     reason: str
+    visit_notes: str = ""
+    # Whether this visit has been written up yet. The doctor's queue needs it;
+    # a patient sees it as nothing more than "notes available".
+    has_diagnosis: bool = False
 
 
 class BookIn(BaseModel):
@@ -114,6 +118,59 @@ class PrescriptionOut(BaseModel):
     dosage: str
     duration_days: int
     for_condition: str
+
+
+# --- clinical writes ------------------------------------------------------
+#
+# Note what these do *not* carry: no ``doctor_id`` and no ``patient_id``. The
+# author of a clinical record is the authenticated session, and the patient is
+# whoever the referenced appointment belongs to. Neither is a parameter, so
+# neither can be supplied by a client -- or by a model.
+
+
+class DiagnosisIn(BaseModel):
+    appointment: int
+    disease: int
+    notes: str = Field("", max_length=4000)
+
+
+class PrescriptionIn(BaseModel):
+    diagnosis: int
+    medicine: int
+    dosage: str = Field(min_length=1, max_length=120)
+    # An upper bound because an unbounded integer here is a data-entry hazard
+    # with a clinical consequence, not merely a wide column.
+    duration_days: int = Field(ge=1, le=365)
+
+
+class VisitNotesIn(BaseModel):
+    visit_notes: str = Field("", max_length=4000)
+
+
+class DiseaseOut(BaseModel):
+    id: int
+    name: str
+    icd10_code: str
+    typical_symptoms: str
+
+
+class PatientOut(BaseModel):
+    """A patient as their doctor sees them in a list."""
+
+    id: int
+    name: str
+    date_of_birth: date | None
+    blood_group: str
+    appointment_count: int
+    last_seen: datetime | None
+    next_appointment: datetime | None
+
+
+class PatientDetailOut(PatientOut):
+    emergency_contact: str
+    appointments: list[AppointmentOut]
+    diagnoses: list[DiagnosisOut]
+    prescriptions: list[PrescriptionOut]
 
 
 class DoctorOut(BaseModel):

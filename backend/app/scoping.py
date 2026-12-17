@@ -18,13 +18,14 @@ clause is not.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, false, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
-    Appointment, Diagnosis, Doctor, Patient, Prescription, Role, User,
+    ACTIVE_APPOINTMENT_STATUSES, Appointment, AppointmentStatus, Diagnosis,
+    Doctor, Patient, Prescription, Role, User,
 )
 
 
@@ -92,6 +93,7 @@ def appointments(scope: Scope) -> Select:
         selectinload(Appointment.patient).selectinload(Patient.user),
         selectinload(Appointment.doctor).selectinload(Doctor.user),
         selectinload(Appointment.doctor).selectinload(Doctor.hospital),
+        selectinload(Appointment.diagnosis),
     )
     if scope.is_admin:
         return stmt
@@ -152,6 +154,17 @@ def patients(scope: Scope) -> Select:
     return stmt.where(Patient.id == scope.patient_id)
 
 
+def visible_appointment_ids(scope: Scope) -> Select:
+    """The ids of the appointments this scope may see, as a subquery.
+
+    Aggregate queries -- "how many visits has this patient had with me?" --
+    need the same narrowing as the row queries, and must not re-derive it. A
+    second hand-written ``WHERE doctor_id = ...`` in a router is exactly the
+    drift this module exists to prevent, so routers compose this instead.
+    """
+    return appointments(scope).with_only_columns(Appointment.id)
+
+
 def upcoming(stmt: Select) -> Select:
     """Narrow an appointment query to appointments that have not happened yet.
 
@@ -162,11 +175,13 @@ def upcoming(stmt: Select) -> Select:
     different numbers for the same question.
 
     Cancelled and no-show appointments are not upcoming. They are in the past
-    in the only sense a patient cares about: nobody is going to see them.
+    in the only sense a patient cares about: nobody is going to see them. A
+    *confirmed* one very much is -- which is why this reads
+    ``ACTIVE_APPOINTMENT_STATUSES`` rather than naming "scheduled" again.
     """
     return stmt.where(
         Appointment.scheduled_for >= datetime.now(timezone.utc),
-        Appointment.status == "scheduled",
+        Appointment.status.in_(ACTIVE_APPOINTMENT_STATUSES),
     )
 
 
@@ -174,5 +189,124 @@ def already_happened(stmt: Select) -> Select:
     """The complement: anything not still ahead of the caller."""
     return stmt.where(
         (Appointment.scheduled_for < datetime.now(timezone.utc))
-        | (Appointment.status != "scheduled")
+        | Appointment.status.notin_(ACTIVE_APPOINTMENT_STATUSES)
+    )
+
+
+def queue(scope: Scope, days: int = 1) -> Select:
+    """A clinician's live appointments over the next *days*, soonest first.
+
+    From the start of today, not from this instant: a 09:00 appointment is
+    still on the queue at 09:05, and a doctor running late should not watch
+    their own list empty itself.
+
+    Ordered ascending, unlike the general list -- a queue is read from the
+    front. This lives here rather than in the router for the same reason
+    :func:`upcoming` does: ``test_upcoming_is_defined_in_exactly_one_place``
+    greps the whole app for a second copy of this comparison, and it found one
+    the first time this was written in the router.
+    """
+    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (
+        appointments(scope)
+        .where(
+            Appointment.scheduled_for >= start,
+            Appointment.scheduled_for < start + timedelta(days=days),
+            Appointment.status.in_(ACTIVE_APPOINTMENT_STATUSES),
+        )
+        .order_by(Appointment.scheduled_for)
+    )
+
+
+def next_appointment_per_patient(scope: Scope) -> Select:
+    """``(patient_id, soonest upcoming appointment)`` for every patient in reach.
+
+    Built by composing :func:`upcoming` over an aggregate rather than
+    restating the date comparison, so "upcoming" keeps meaning one thing.
+    """
+    return upcoming(
+        select(Appointment.patient_id, func.min(Appointment.scheduled_for))
+        .where(Appointment.id.in_(visible_appointment_ids(scope)))
+        .group_by(Appointment.patient_id)
+    )
+
+
+def last_seen_per_patient(scope: Scope) -> Select:
+    """``(patient_id, most recent past appointment)``, the complement of the above."""
+    return already_happened(
+        select(Appointment.patient_id, func.max(Appointment.scheduled_for))
+        .where(Appointment.id.in_(visible_appointment_ids(scope)))
+        .group_by(Appointment.patient_id)
+    )
+
+
+def visit_count_per_patient(scope: Scope) -> Select:
+    """``(patient_id, number of visits)`` within this scope."""
+    return (
+        select(Appointment.patient_id, func.count(Appointment.id))
+        .where(Appointment.id.in_(visible_appointment_ids(scope)))
+        .group_by(Appointment.patient_id)
+    )
+
+
+# --------------------------------------------------------------------------
+# The write side. Reading a chart and writing to one are different questions,
+# and the second has a narrower answer.
+# --------------------------------------------------------------------------
+
+#: An appointment in one of these states is closed to clinical writing: the
+#: visit did not happen, so it does not acquire a diagnosis afterwards.
+_CLOSED = (AppointmentStatus.CANCELLED.value, AppointmentStatus.NO_SHOW.value)
+
+
+def writable_appointments(scope: Scope) -> Select:
+    """Appointments this scope may attach clinical data to.
+
+    Narrower than :func:`appointments` in two ways, and both are deliberate.
+
+    **An administrator may read any record and may write none.** Reading a
+    chart is an administrative act; recording a diagnosis is a clinical one,
+    and an account entitled to the first is not thereby qualified for the
+    second. A patient may write nothing about their own care either. So for
+    anyone but a doctor this returns a select that matches no rows -- an empty
+    result, not an exception, because the callers already handle "no such
+    appointment on your record" and that is the right answer here too: it
+    does not confirm the row exists.
+
+    Cancelled and no-show visits are closed.
+    """
+    stmt = select(Appointment).options(
+        selectinload(Appointment.patient).selectinload(Patient.user),
+        selectinload(Appointment.doctor).selectinload(Doctor.user),
+        selectinload(Appointment.diagnosis),
+    )
+    if not scope.is_doctor:
+        return stmt.where(false())
+    return stmt.where(
+        Appointment.doctor_id == scope.doctor_id,
+        Appointment.status.notin_(_CLOSED),
+    )
+
+
+def writable_diagnoses(scope: Scope) -> Select:
+    """Diagnoses this scope may add a prescription to.
+
+    A prescription hangs off a diagnosis, and the diagnosis must belong to an
+    appointment of this doctor's. Authorship of the diagnosis is not the test:
+    a covering colleague is not the author, and refusing them would be wrong.
+    """
+    stmt = (
+        select(Diagnosis)
+        .join(Diagnosis.appointment)
+        .options(
+            selectinload(Diagnosis.disease),
+            selectinload(Diagnosis.appointment).selectinload(Appointment.patient)
+            .selectinload(Patient.user),
+        )
+    )
+    if not scope.is_doctor:
+        return stmt.where(false())
+    return stmt.where(
+        Appointment.doctor_id == scope.doctor_id,
+        Appointment.status.notin_(_CLOSED),
     )
