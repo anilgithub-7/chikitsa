@@ -202,3 +202,81 @@ def test_when_is_declared_in_the_tool_schema(db):
     """So the model can actually set it."""
     props = REGISTRY["list_appointments"].parameters["properties"]
     assert set(props["when"]["enum"]) == {"all", "upcoming", "past"}
+
+
+# --- the doctor's side ----------------------------------------------------
+
+
+def test_the_queue_tool_takes_no_identity_at_all(db, scopes, clinic):
+    rows = tools.list_my_queue(db, scopes["doc_a"], days=14)
+    assert all(r["patient"] == "Pat Alpha" for r in rows)
+    assert {r["appointment_id"] for r in rows} == {clinic["appt_a"].id}
+
+
+def test_a_patient_has_no_clinic_list(db, scopes):
+    with pytest.raises(ToolError, match="only a doctor account"):
+        tools.list_my_queue(db, scopes["pat_a"])
+
+
+def test_patient_summary_reaches_a_patient_only_through_an_appointment(db, scopes, clinic):
+    summary = tools.patient_summary(db, scopes["doc_a"], clinic["appt_a"].id)
+    assert summary["patient"] == "Pat Alpha"
+    assert [d["condition"] for d in summary["diagnoses"]] == ["Asthma"]
+
+    with pytest.raises(ToolError, match="on your list"):
+        tools.patient_summary(db, scopes["doc_a"], clinic["appt_b"].id)
+
+
+def test_record_diagnosis_refuses_an_ambiguous_condition(db, scopes, clinic):
+    from app.models import Disease
+    db.add_all([Disease(name="Asthma, severe"), Disease(name="Asthma, mild")])
+    db.commit()
+    with pytest.raises(ToolError, match="matches several"):
+        tools.record_diagnosis(db, scopes["doc_a"], clinic["appt_a"].id, "Asthma,")
+
+
+def test_record_diagnosis_prefers_an_exact_name_over_a_partial_one(db, scopes, clinic):
+    """Otherwise adding "Asthma, severe" would make plain "Asthma" ambiguous."""
+    from app.models import Disease
+    db.add(Disease(name="Asthma, severe"))
+    db.commit()
+    out = tools.record_diagnosis(db, scopes["doc_a"], clinic["appt_a"].id, "asthma")
+    assert out["condition"] == "Asthma"
+
+
+def test_an_unknown_condition_is_refused(db, scopes, clinic):
+    with pytest.raises(ToolError, match="no condition called"):
+        tools.record_diagnosis(db, scopes["doc_a"], clinic["appt_a"].id, "Dragonpox")
+
+
+def test_a_prescription_duration_is_bounded_on_the_tool_road_too(db, scopes, clinic):
+    for days in (0, 400, "soon"):
+        with pytest.raises(ToolError):
+            tools.write_prescription(
+                db, scopes["doc_a"], clinic["dx_a"].id, "Salbutamol", "Two puffs", days,
+            )
+
+
+def test_a_doctor_cannot_prescribe_against_another_doctors_diagnosis(db, scopes, clinic):
+    # dx_b hangs off an appointment with doc_b, so doc_a must not reach it --
+    # and the refusal must not reveal whether the id exists.
+    with pytest.raises(ToolError, match="on your list"):
+        tools.write_prescription(
+            db, scopes["doc_a"], clinic["dx_b"].id, "Salbutamol", "Two puffs", 7,
+        )
+
+
+def test_completing_a_visit_twice_is_idempotent(db, scopes, clinic):
+    first = tools.complete_appointment(db, scopes["doc_a"], clinic["appt_a"].id, "Settled.")
+    assert first["completed"] is True
+    again = tools.complete_appointment(db, scopes["doc_a"], clinic["appt_a"].id)
+    assert again["already_completed"] is True
+    assert again["status"] == "completed"
+
+
+def test_completing_a_cancelled_visit_is_refused(db, scopes, clinic):
+    from app.models import AppointmentStatus
+    clinic["appt_a"].status = AppointmentStatus.CANCELLED.value
+    db.commit()
+    with pytest.raises(ToolError, match="on your list"):
+        tools.complete_appointment(db, scopes["doc_a"], clinic["appt_a"].id)

@@ -20,6 +20,7 @@ from app.agent import llm
 from app.config import settings
 
 from app.agent import grounding, guardrails
+from app.agent.confirmation import PendingAction, describe, issue
 from app.agent.tools import REGISTRY, ToolError, schemas_for, tools_for
 from sqlalchemy.orm import Session
 
@@ -49,7 +50,16 @@ read the caller's own, and offer what you can do instead.
 what a clinician recorded and explain what the reference table says. For \
 anything about whether a treatment is right for someone, say that it needs a \
 clinician.
-- Be brief. Plain sentences, no preamble, dates as the records give them."""
+- Anything that changes the records -- booking, cancelling, recording a \
+diagnosis, prescribing, completing a visit -- is not done when you ask for it. \
+It is put to the person for confirmation first. Ask for it once, plainly, and \
+do not ask again or assume it happened.
+- Never offer to do something you have no tool for. Your tools are listed \
+below and they are the whole of what you can do; offering anything else gets \
+the person's hopes up for an action that will not happen.
+- Be brief. Plain sentences, no preamble, dates as the records give them.
+
+What you can do for this caller: {can_do}."""
 
 
 @dataclass
@@ -78,6 +88,7 @@ class AgentResult:
     ms: int = 0
     checks: list[str] = field(default_factory=list)
     grounding_suppressed: bool = False
+    pending_action: PendingAction | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +100,7 @@ class AgentResult:
             "ms": self.ms,
             "checks": self.checks,
             "grounding_suppressed": self.grounding_suppressed,
+            "pending_action": self.pending_action.as_dict() if self.pending_action else None,
         }
 
 
@@ -118,6 +130,16 @@ class Orchestrator:
             )
 
         result = self._answer(question, history or [])
+
+        # A proposal short-circuits the rest. The answer text is written by
+        # app.agent.confirmation, not by the model, so there is nothing for
+        # the grounding check to verify and nothing for the output classifier
+        # to classify but our own sentence -- the same reason the grounding
+        # branch below does not re-classify its replacement.
+        if result.pending_action is not None:
+            result.checks = [*incoming.checks_run, "confirmation"]
+            result.ms = int((time.monotonic() - started) * 1000)
+            return result
 
         # Before the safety check: did the answer attribute records to someone
         # the tools never returned? See agent.grounding for the case this
@@ -152,13 +174,27 @@ class Orchestrator:
     # -- the loop ----------------------------------------------------------
 
     def _answer(self, question: str, history: list[dict[str, str]]) -> AgentResult:
+        schemas = schemas_for(self.scope)
+        allowed = {t.name for t in tools_for(self.scope)}
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT.format(who=self.scope.describe())},
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT.format(
+                    who=self.scope.describe(),
+                    # The actual tool names, not a hand-written sentence that
+                    # can drift from the registry. A patient asked to record a
+                    # diagnosis was told "I can record a diagnosis of asthma
+                    # and prescribe you salbutamol" -- it had neither tool, so
+                    # nothing could happen, but the person had been promised
+                    # something. Naming the real list makes that less likely.
+                    # It does not make it impossible: a model can still
+                    # promise anything, and nothing here detects a promise.
+                    can_do=", ".join(sorted(allowed)),
+                ),
+            },
             *[{"role": m["role"], "content": m["content"]} for m in history[-8:]],
             {"role": "user", "content": question},
         ]
-        schemas = schemas_for(self.scope)
-        allowed = {t.name for t in tools_for(self.scope)}
         calls: list[ToolCall] = []
 
         for round_no in range(1, self.max_rounds + 1):
@@ -200,6 +236,18 @@ class Orchestrator:
             })
 
             for call in requested:
+                proposed = self._propose(call, allowed)
+                if proposed is not None:
+                    # Stop here, with whatever reads already happened still on
+                    # the record. Continuing the loop would let the model
+                    # narrate an action that has not taken place.
+                    return AgentResult(
+                        answer=f"{proposed.summary} Shall I go ahead?",
+                        tool_calls=calls,
+                        rounds=round_no,
+                        pending_action=proposed,
+                    )
+
                 executed = self._invoke(call, allowed)
                 calls.append(executed)
                 messages.append({
@@ -220,6 +268,41 @@ class Orchestrator:
             ),
             tool_calls=calls,
             rounds=self.max_rounds,
+        )
+
+    def _propose(self, call: dict[str, Any], allowed: set[str]) -> PendingAction | None:
+        """Turn a requested write into a proposal, or return ``None``.
+
+        ``None`` means "not a write, carry on and execute it". The check is on
+        ``Tool.writes``, which is the same field the registry already used to
+        mark these, so a new mutating tool is gated the moment it is declared
+        rather than when someone remembers to add it to a list here.
+        """
+        fn = call.get("function") or {}
+        name = fn.get("name") or ""
+        if name not in allowed:
+            return None  # _invoke refuses it; a proposal would dignify it.
+        tool = REGISTRY[name]
+        if not tool.writes:
+            return None
+
+        raw = fn.get("arguments")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw or "{}")
+            except json.JSONDecodeError:
+                raw = {}
+        known = set(tool.parameters.get("properties", {}))
+        # Stripped before signing, not after: the token must commit to exactly
+        # the arguments that will run, and an invented one must not be inside
+        # the signature at all.
+        args = {k: v for k, v in dict(raw or {}).items() if k in known}
+
+        return PendingAction(
+            tool=name,
+            arguments=args,
+            summary=describe(name, args),
+            token=issue(self.scope.user_id, name, args),
         )
 
     def _invoke(self, call: dict[str, Any], allowed: set[str]) -> ToolCall:

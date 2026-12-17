@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 
+from app.agent.confirmation import ConfirmationError, redeem, report
 from app.agent.orchestrator import Orchestrator
-from app.agent.tools import REGISTRY, tools_for
+from app.agent.tools import REGISTRY, ToolError, tools_for
 from app.deps import CurrentScope, CurrentUser, DbSession, agent_limit
 from app.models import Conversation, Message
 from app.schemas import (
-    AskIn, AskOut, ConversationDetailOut, ConversationOut, MessageOut, Page,
-    ToolInfo, ToolListOut,
+    AskIn, AskOut, ConfirmIn, ConfirmOut, ConversationDetailOut,
+    ConversationOut, MessageOut, Page, ToolInfo, ToolListOut,
 )
 
 router = APIRouter(prefix="/api", tags=["agent"])
@@ -47,6 +48,54 @@ def ask(payload: AskIn, db: DbSession, user: CurrentUser, scope: CurrentScope) -
     db.commit()
 
     return AskOut(conversation_id=conversation.id, **result.as_dict())
+
+
+@router.post("/agent/confirm/", response_model=ConfirmOut,
+             dependencies=[Depends(agent_limit)])
+def confirm(payload: ConfirmIn, db: DbSession, user: CurrentUser,
+            scope: CurrentScope) -> ConfirmOut:
+    """Carry out a write the agent proposed and a person agreed to.
+
+    The model gets no second turn here. The token names the tool and the exact
+    arguments it was signed with, and the handler is called directly with this
+    session's scope -- so the thing that happens is the thing that was shown,
+    and the authorization is re-derived rather than carried in the token.
+
+    Re-checking ``roles`` matters even though the proposal was only made to a
+    scope that had the tool: a token lives five minutes, and an account can
+    stop being a doctor inside five minutes.
+    """
+    try:
+        name, arguments = redeem(payload.token, user.id)
+    except ConfirmationError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+    tool = REGISTRY.get(name)
+    if tool is None or scope.role not in tool.roles:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "that confirmation is no longer valid")
+
+    try:
+        result = tool.handler(db, scope, **arguments)
+    except ToolError as exc:
+        # A refusal from the handler is the honest outcome, not a server
+        # error: the slot was taken, the visit already has a diagnosis.
+        answer, ok, result = str(exc), False, None
+    except TypeError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "that confirmation is no longer valid")
+    else:
+        answer, ok = report(name, result), True
+
+    conversation = _conversation(db, user, payload.conversation_id, answer)
+    db.add(Message(
+        conversation_id=conversation.id, role="assistant", content=answer,
+        tool_calls=[{"name": name, "arguments": arguments, "ok": ok, "confirmed": True}],
+    ))
+    db.commit()
+
+    return ConfirmOut(conversation_id=conversation.id, answer=answer,
+                      tool=name, result=result, ok=ok)
 
 
 def _conversation(db, user, conversation_id: int | None, question: str) -> Conversation:

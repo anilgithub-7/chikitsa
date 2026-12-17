@@ -243,6 +243,21 @@ class ToolCallOut(BaseModel):
     error: str | None = None
 
 
+class PendingActionOut(BaseModel):
+    """A write the agent wants to make and has not made.
+
+    ``summary`` is the sentence the person reads before agreeing. It is
+    composed in ``app.agent.confirmation`` from a fixed template, not by the
+    model: the description of a clinical change should not itself be
+    generated text.
+    """
+
+    tool: str
+    arguments: dict[str, Any]
+    summary: str
+    token: str
+
+
 class AskOut(BaseModel):
     conversation_id: int
     answer: str
@@ -253,6 +268,20 @@ class AskOut(BaseModel):
     ms: int
     checks: list[str]
     grounding_suppressed: bool
+    pending_action: PendingActionOut | None = None
+
+
+class ConfirmIn(BaseModel):
+    token: str = Field(min_length=1, max_length=4000)
+    conversation_id: int | None = None
+
+
+class ConfirmOut(BaseModel):
+    conversation_id: int
+    answer: str
+    tool: str
+    result: Any = None
+    ok: bool
 
 
 class MessageOut(ORMModel):
