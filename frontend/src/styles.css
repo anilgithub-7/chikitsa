@@ -802,6 +802,42 @@ td.right, th.right { text-align: right; }
 }
 .tool-desc { font-size: 12px; color: var(--ink-faint); line-height: 1.45; margin-top: 2px; }
 
+/* --- capabilities, said in the reader's terms -------------------------- */
+/* The same registry as .tool-line above, grouped by intent rather than by
+   table. A clinician reads this one; the raw list is a click away for
+   whoever wants to check that role filtering is real. */
+
+.cap-group + .cap-group { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cap-title {
+  font-size: 11px; font-weight: 650; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--ink-faint); margin: 0 0 7px;
+}
+.cap-note { font-size: 12px; color: var(--ink-faint); margin: -3px 0 9px; line-height: 1.45; }
+.cap + .cap { margin-top: 9px; }
+.cap-label {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  font-size: 13px; color: var(--ink); line-height: 1.4;
+}
+/* The example sentence is a button because the hardest moment in a chat
+   interface is the empty box: reading what you could ask is useful, sending
+   it in one click is the point. */
+.cap-say {
+  display: block; width: 100%; margin-top: 4px;
+  padding: 6px 9px; text-align: left;
+  font: inherit; font-size: 12px; font-style: italic;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid transparent; border-radius: 8px;
+  cursor: pointer; transition: background .14s ease, border-color .14s ease, transform .14s ease;
+}
+.cap-say:hover:not(:disabled) { border-color: var(--accent-fill); transform: translateX(2px); }
+.cap-say:disabled { opacity: .55; cursor: default; }
+.cap-say:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cap-say { transition: none; }
+  .cap-say:hover:not(:disabled) { transform: none; }
+}
+
 .convo-line {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 9px; border-radius: var(--radius-sm);

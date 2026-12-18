@@ -8,6 +8,7 @@ import { duration, relative } from "../lib/format";
 import { ConfirmDialog, Notice, Page, Pill } from "../components/ui";
 import { Thinking, useToast } from "../components/feedback";
 import { useAuth } from "../lib/auth";
+import { friendlyScope, groupCapabilities } from "../lib/capabilities";
 import {
   IconHistory, IconPlus, IconSend, IconShield, IconTrash,
 } from "../components/icons";
@@ -49,6 +50,10 @@ export default function Assistant() {
   const [busy, setBusy] = useState(false);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [tools, setTools] = useState<ToolList | null>(null);
+  // Remembered, because whoever wants the registry view wants it every time.
+  const [raw, setRaw] = useState(
+    () => localStorage.getItem("chikitsa.tools.raw") === "1",
+  );
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -182,7 +187,7 @@ export default function Assistant() {
   return (
     <Page
       title="Assistant"
-      note={tools?.scope}
+      note={friendlyScope(user?.role)}
       actions={
         <button className="btn" onClick={startNew} disabled={turns.length === 0}>
           <IconPlus />New
@@ -269,7 +274,7 @@ export default function Assistant() {
             <div className="panel-body">
               <p className="small muted" style={{ margin: 0 }}>
                 {tools
-                  ? `${tools.tools.length} of ${tools.tools_total} tools, for your role. Every one is scoped to your own rows before it runs.`
+                  ? `Every answer comes from the clinic's own records, looked up at the moment you ask, and narrowed to what you are allowed to see before the lookup runs.`
                   : "Loading..."}
               </p>
             </div>
@@ -307,20 +312,70 @@ export default function Assistant() {
 
           {tools && (
             <div className="panel">
-              <div className="panel-head"><h2>Tools</h2></div>
-              <div className="panel-body">
-                {tools.tools.map((t) => (
-                  <div key={t.name} className="tool-line">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="tool-name">
-                        {t.name}
-                        {t.writes && <Pill tone="warn">writes</Pill>}
-                      </div>
-                      <div className="tool-desc">{t.description}</div>
-                    </div>
-                  </div>
-                ))}
+              <div className="panel-head">
+                <h2>{raw ? "Tools" : "What I can do for you"}</h2>
+                <button
+                  className="btn btn-quiet btn-sm"
+                  aria-pressed={raw}
+                  onClick={() => setRaw((v) => {
+                    localStorage.setItem("chikitsa.tools.raw", v ? "0" : "1");
+                    return !v;
+                  })}
+                  title={raw
+                    ? "Show these as things you can ask for"
+                    : "Show the real tool names and which ones write"}
+                >
+                  {raw ? "Plain view" : "Technical"}
+                </button>
               </div>
+
+              {raw ? (
+                <div className="panel-body">
+                  <p className="small muted" style={{ margin: "0 0 8px" }}>
+                    {tools.tools.length} of {tools.tools_total} registered tools are
+                    exposed to role <code>{tools.role}</code>. The list comes from the
+                    backend registry, so it cannot drift from what the agent can call.
+                  </p>
+                  {tools.tools.map((t) => (
+                    <div key={t.name} className="tool-line">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="tool-name">
+                          {t.name}
+                          {t.writes && <Pill tone="warn">writes</Pill>}
+                        </div>
+                        <div className="tool-desc">{t.description}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="panel-body">
+                  {groupCapabilities(tools.tools).map((g) => (
+                    <div key={g.id} className="cap-group">
+                      <h3 className="cap-title">{g.title}</h3>
+                      {g.note && <p className="cap-note">{g.note}</p>}
+                      {g.items.map(({ tool, copy }) => (
+                        <div key={tool.name} className="cap">
+                          <div className="cap-label">
+                            {copy.label}
+                            {tool.writes && <Pill tone="accent">asks you first</Pill>}
+                          </div>
+                          {copy.say && (
+                            <button
+                              className="cap-say"
+                              onClick={() => void ask(copy.say)}
+                              disabled={busy}
+                              title="Ask this"
+                            >
+                              &ldquo;{copy.say}&rdquo;
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </aside>
