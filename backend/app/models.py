@@ -13,7 +13,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     JSON, Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, Numeric,
-    String, Table, Text,
+    String, Table, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -121,6 +121,12 @@ class Patient(Base):
 
     user: Mapped[User] = relationship(back_populates="patient")
     appointments: Mapped[list[Appointment]] = relationship(back_populates="patient")
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="patient", cascade="all, delete-orphan"
+    )
+    alerts: Mapped[list["ClinicalAlert"]] = relationship(
+        back_populates="patient", cascade="all, delete-orphan"
+    )
 
     @property
     def display_name(self) -> str:
@@ -299,3 +305,192 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class DocumentStatus(str, enum.Enum):
+    """Where an uploaded document is in the extraction pipeline."""
+
+    UPLOADED = "uploaded"       # stored, nothing read from it yet
+    EXTRACTED = "extracted"     # a draft exists, unverified
+    VERIFIED = "verified"       # a clinician accepted it into the record
+    REJECTED = "rejected"       # a clinician read it and said no
+    FAILED = "failed"           # the model could not read it
+
+
+class Document(Base):
+    """A file a patient uploaded: a photographed prescription or report.
+
+    Owned by a patient, exactly like every other clinical row, so the same
+    scoped select reaches it -- a doctor sees one only through an appointment
+    with its owner. There is no ``uploaded_by`` distinct from ``patient_id``,
+    because a document about someone else's care is not a thing this model
+    allows to exist.
+
+    ``content_sha256`` makes re-uploading the same photograph idempotent
+    rather than producing a second row that extracts to the same draft.
+    """
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint("patient_id", "content_sha256",
+                         name="one_upload_per_patient_per_file"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(
+        ForeignKey("patients.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(80))
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    content_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    # Where the re-encoded image lives on disk. Never the bytes the client
+    # sent: see ocr.normalise_image.
+    stored_path: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(
+        String(16), default=DocumentStatus.UPLOADED.value, index=True
+    )
+    note: Mapped[str] = mapped_column(String(300), default="")
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    patient: Mapped[Patient] = relationship(back_populates="documents")
+    extraction: Mapped["DocumentExtraction | None"] = relationship(
+        back_populates="document", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class DocumentExtraction(Base):
+    """What a vision model thinks the document says. A draft, never a record.
+
+    Every field is a string, deliberately. The model's reading of "500mg" is
+    not a quantity until a human has agreed it is, and parsing it into a
+    typed column would make a guess look like data. ``medicine_id`` stays
+    null until a clinician matches the text to the formulary.
+
+    Promotion to a real ``Prescription`` is a separate, doctor-only action.
+    Nothing here ever becomes clinical data on its own, because the
+    confidence is not there and the failure mode is a wrong dose.
+    """
+
+    __tablename__ = "document_extractions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    medicine_text: Mapped[str] = mapped_column(String(200), default="")
+    dosage_text: Mapped[str] = mapped_column(String(200), default="")
+    frequency_text: Mapped[str] = mapped_column(String(200), default="")
+    duration_text: Mapped[str] = mapped_column(String(200), default="")
+    prescriber_text: Mapped[str] = mapped_column(String(200), default="")
+    date_text: Mapped[str] = mapped_column(String(80), default="")
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    model_name: Mapped[str] = mapped_column(String(80), default="")
+    # Set when a clinician accepts or rejects the draft. Null means nobody has
+    # looked at it, which is not the same as "fine".
+    verified_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    promoted_prescription_id: Mapped[int | None] = mapped_column(
+        ForeignKey("prescriptions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    document: Mapped[Document] = relationship(back_populates="extraction")
+    verified_by: Mapped[User | None] = relationship(foreign_keys=[verified_by_id])
+
+
+class AlertSeverity(str, enum.Enum):
+    """How fast someone needs to be seen.
+
+    Three levels, not five. A scale a triage nurse cannot apply in four
+    seconds is a scale that gets applied wrongly, and every extra level here
+    is another boundary a deterministic rule has to defend.
+    """
+
+    EMERGENCY = "emergency"   # go now; do not wait for a reply
+    URGENT = "urgent"         # same day, a clinician should see this
+    ROUTINE = "routine"       # book normally
+
+
+class AlertState(str, enum.Enum):
+    OPEN = "open"
+    ACKNOWLEDGED = "acknowledged"
+    CLOSED = "closed"
+
+
+class ClinicalAlert(Base):
+    """A red flag raised during patient intake, addressed to a clinician.
+
+    This is the escalation path, and the reason it is a table rather than an
+    email is that an email cannot be acknowledged in a way the system can
+    check. An alert that nobody picked up stays ``open`` and stays visible,
+    which is the only property that makes escalation mean anything.
+
+    **It never names a condition.** ``rule`` is the identifier of the
+    deterministic rule that fired and ``reported`` is what the patient
+    actually said. "Reported chest pain with breathlessness" is a fact;
+    "possible myocardial infarction" is a diagnosis, and this system does not
+    make those. The distinction is also what keeps the feature inside the
+    terms the clinical models are licensed under.
+
+    ``doctor_id`` is null when the patient has no appointed clinician. That is
+    not a failure state -- it is the common one, and it changes what the
+    patient is told, not whether the alert exists.
+    """
+
+    __tablename__ = "clinical_alerts"
+    __table_args__ = (
+        Index("ix_clinical_alerts_doctor_state", "doctor_id", "state"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(
+        ForeignKey("patients.id", ondelete="CASCADE"), index=True
+    )
+    #: The clinician this was routed to, if the patient has one. Null means
+    #: nobody is appointed, and the patient was given self-presentation advice.
+    doctor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("doctors.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    appointment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True
+    )
+    severity: Mapped[str] = mapped_column(String(16), index=True)
+    #: Which rule fired, e.g. ``cardiac_chest_pain``. A stable identifier, so
+    #: the behaviour can be tested and audited without parsing prose.
+    rule: Mapped[str] = mapped_column(String(64))
+    #: What the patient reported, in their own words, trimmed.
+    reported: Mapped[str] = mapped_column(Text, default="")
+    #: The structured intake behind it, if a wizard collected one.
+    intake: Mapped[dict] = mapped_column(JSON, default=dict)
+    #: The advice the patient was shown. Stored because what a patient was
+    #: told is part of the record, and because it must be reproducible.
+    advice: Mapped[str] = mapped_column(Text, default="")
+    #: Set when a rule fired on a model's reading rather than on the
+    #: deterministic pass. The model may only raise severity, never lower it,
+    #: so this being true always means "a human rule also looked and agreed,
+    #: or found nothing and the model found more".
+    model_raised: Mapped[bool] = mapped_column(Boolean, default=False)
+    state: Mapped[str] = mapped_column(
+        String(16), default=AlertState.OPEN.value, index=True
+    )
+    acknowledged_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    acknowledgement_note: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+    patient: Mapped[Patient] = relationship(back_populates="alerts")
+    doctor: Mapped["Doctor | None"] = relationship()
+    acknowledged_by: Mapped[User | None] = relationship(
+        foreign_keys=[acknowledged_by_id]
+    )

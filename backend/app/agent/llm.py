@@ -151,6 +151,22 @@ def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "tool_call_id": m.get("tool_call_id") or m.get("name") or "call_0",
                 "content": m.get("content") or "",
             })
+        elif m.get("images"):
+            # A vision message. Ollama takes {"images": [b64, ...]} alongside a
+            # plain string; the OpenAI wire format wants content to become a
+            # list of parts instead. Same input either way, so the caller does
+            # not have to know which provider is configured.
+            out.append({
+                "role": role,
+                "content": [
+                    {"type": "text", "text": m.get("content") or ""},
+                    *[
+                        {"type": "image_url",
+                         "image_url": {"url": f"data:image/png;base64,{b64}"}}
+                        for b64 in m["images"]
+                    ],
+                ],
+            })
         else:
             out.append({"role": role, "content": m.get("content") or ""})
     return out

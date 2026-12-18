@@ -41,7 +41,15 @@ class Settings(BaseSettings):
 
     chat_model: str = "qwen2.5:3b-instruct"
     guard_model: str = "llama-guard3:1b"
+    # Reads a photographed prescription. Its output is always a draft a
+    # clinician must verify, never a clinical record, so a small model is an
+    # acceptable trade here in a way it would not be if it wrote directly.
+    vision_model: str = "qwen2.5vl:3b"
     guard_timeout: float = 45.0
+    ocr_timeout: float = 180.0
+    # A phone photo is 2-5 MB. Ten leaves room without inviting someone to
+    # post a video.
+    max_upload_mb: int = 10
     agent_timeout: float = 60.0
     max_tool_calls: int = 5
 
