@@ -24,7 +24,10 @@ class Settings(BaseSettings):
 
     database_url: str = f"sqlite:///{BASE_DIR / 'chikitsa.db'}"
 
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174"
+    )
 
     # "ollama" runs the models on this machine; "openai" talks to any
     # OpenAI-compatible endpoint (Groq, OpenRouter, Together, OpenAI). The
@@ -41,6 +44,12 @@ class Settings(BaseSettings):
     guard_timeout: float = 45.0
     agent_timeout: float = 60.0
     max_tool_calls: int = 5
+
+    # Signing up as a clinician grants read access to other people's
+    # medical records, so it cannot be self-asserted. A clinic issues this
+    # code out of band; empty means clinician self-signup is closed, which
+    # is the correct default for a deployment nobody has configured.
+    clinician_signup_code: str = ""
 
     token_ttl_hours: int = 12
     agent_rate_per_minute: int = 20

@@ -1,9 +1,15 @@
+import hmac
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.deps import CurrentUser, DbSession, auth_limit
-from app.models import Patient, Role, User
-from app.schemas import LoginIn, Profile, RegisterIn, TokenOut, UserOut
+from app.models import Doctor, Hospital, Patient, Role, User
+from app.schemas import (
+    ClinicianRegisterIn, ClinicOut, LoginIn, Page, Profile, RegisterIn,
+    TokenOut, UserOut,
+)
 from app.security import authenticate, hash_password, issue_token, revoke_tokens
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -52,6 +58,85 @@ def register(payload: RegisterIn, db: DbSession) -> TokenOut:
         user_id=user.id,
         date_of_birth=payload.date_of_birth,
         blood_group=payload.blood_group,
+    ))
+    db.commit()
+    db.refresh(user)
+
+    raw, expires = issue_token(db, user)
+    return TokenOut(token=raw, expires_at=expires, user=user_out(db, user))
+
+
+@router.get("/clinics/", response_model=Page)
+def clinics(db: DbSession) -> Page:
+    """Hospitals, for the clinician signup form. Unauthenticated by design.
+
+    Name and city only -- a signup page needs enough to pick an employer and
+    nothing more. This is the one clinic endpoint with no scope, which is why
+    it returns a different, smaller shape than ``/api/hospitals/``.
+    """
+    rows = db.scalars(select(Hospital).order_by(Hospital.name)).all()
+    return Page(
+        count=len(rows),
+        results=[ClinicOut.model_validate(h, from_attributes=True).model_dump()
+                 for h in rows],
+    )
+
+
+@router.post("/register-clinician/", response_model=TokenOut,
+             status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(auth_limit)])
+def register_clinician(payload: ClinicianRegisterIn, db: DbSession) -> TokenOut:
+    """Create a doctor account, if the caller holds the clinic's code.
+
+    Why this is not simply ``register`` with a role field: the doctor role is
+    read access to other people's medical records. A self-asserted role would
+    make every patient's history available to anyone who can POST JSON, which
+    is the same confused-deputy mistake the tool layer is built to avoid --
+    only worse, because it needs no model to go wrong.
+
+    So the role is still set here and never read from the request, and the
+    gate is a shared secret the clinic hands out separately. An empty setting
+    closes the route rather than opening it, because a deployment that has not
+    configured a code has not decided to allow this.
+    """
+    code = get_settings().clinician_signup_code
+    if not code:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Clinician signup is closed on this deployment. Ask the clinic to "
+            "create your account.",
+        )
+    # compare_digest, not ==, so the comparison does not leak the prefix
+    # through its timing.
+    if not hmac.compare_digest(payload.access_code, code):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "That access code is not valid.")
+
+    if db.scalar(select(User).where(User.username == payload.username)) is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That username is taken.")
+    if db.scalar(select(Doctor).where(Doctor.license_no == payload.license_no)) is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "That licence number is already registered.")
+    hospital = db.get(Hospital, payload.hospital_id)
+    if hospital is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No such clinic.")
+
+    user = User(
+        username=payload.username,
+        email=payload.email,
+        password_hash=hash_password(payload.password),
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        phone=payload.phone,
+        role=Role.DOCTOR.value,    # never taken from the request
+    )
+    db.add(user)
+    db.flush()
+    db.add(Doctor(
+        user_id=user.id,
+        hospital_id=hospital.id,
+        specialty=payload.specialty,
+        license_no=payload.license_no,
+        consultation_fee=payload.consultation_fee,
     ))
     db.commit()
     db.refresh(user)

@@ -46,6 +46,40 @@ class RegisterIn(BaseModel):
         return v
 
 
+class ClinicianRegisterIn(BaseModel):
+    """A clinician signing themselves up.
+
+    ``access_code`` is the whole security story. Everything else here is
+    profile data; the code is what decides whether a stranger may hold a role
+    that reads other people's records. ``role`` is still absent, exactly as it
+    is on ``RegisterIn`` -- it is set by the handler, never by the request.
+    """
+
+    username: str = Field(min_length=3, max_length=150, pattern=r"^[\w.@+-]+$")
+    password: str = Field(min_length=10, max_length=128)
+    access_code: str = Field(min_length=1, max_length=256)
+    first_name: str = Field(min_length=1, max_length=150)
+    last_name: str = Field(min_length=1, max_length=150)
+    email: str = ""
+    phone: str = ""
+    hospital_id: int
+    specialty: str = Field(min_length=2, max_length=120)
+    license_no: str = Field(min_length=3, max_length=64)
+    consultation_fee: Decimal = Field(default=Decimal("0"), ge=0, le=100000)
+
+
+class ClinicOut(BaseModel):
+    """A hospital, as an unauthenticated signup form may see it.
+
+    Name and city only. A signup page has no business learning anything else
+    about the clinic group.
+    """
+
+    id: int
+    name: str
+    city: str
+
+
 class LoginIn(BaseModel):
     username: str
     password: str
