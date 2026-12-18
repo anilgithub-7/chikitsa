@@ -5,13 +5,15 @@ import {
 } from "../lib/api";
 import { formatDateTime, relative } from "../lib/format";
 import {
-  DataTable, EmptyState, Notice, Page, Pill, Stat, StatusPill, type Column,
+  Avatar, DataTable, EmptyState, Notice, Page, Pill, Stat, StatusPill,
+  type Column,
 } from "../components/ui";
 import {
   IconBan, IconCheck, IconClock, IconInbox, IconNotes, IconPatients,
   IconStethoscope,
 } from "../components/icons";
 import { useToast } from "../components/feedback";
+import { ColumnChart, SegmentBar, type Part } from "../components/charts";
 import { WriteUpDialog } from "./WriteUp";
 
 /**
@@ -85,10 +87,13 @@ export default function Queue() {
       key: "patient",
       header: "Patient",
       cell: (a) => (
-        <>
-          <div className="cell-strong">{a.patient_name}</div>
-          <div className="cell-sub">{a.reason || "No reason given"}</div>
-        </>
+        <div className="cell-person">
+          <Avatar name={a.patient_name} />
+          <div style={{ minWidth: 0 }}>
+            <div className="cell-strong">{a.patient_name}</div>
+            <div className="cell-sub">{a.reason || "No reason given"}</div>
+          </div>
+        </div>
       ),
     },
     {
@@ -148,6 +153,50 @@ export default function Queue() {
     },
   ];
 
+  // Buckets for the load chart. Hours when the range is one day, days
+  // otherwise -- an hour column across a fortnight would be 336 slots of
+  // mostly nothing, which is a texture, not a chart.
+  const buckets = (() => {
+    if (days === 1) {
+      // Clinic hours only. A 24-hour axis to show six appointments wastes
+      // three quarters of the width on rows of zero.
+      return Array.from({ length: 12 }, (_, i) => {
+        const hour = 8 + i;
+        const n = rows.filter((r) => new Date(r.scheduled_for).getHours() === hour).length;
+        const am = hour < 12;
+        const h12 = hour % 12 === 0 ? 12 : hour % 12;
+        return {
+          label: i % 2 === 0 ? `${h12}` : "",
+          full: `${h12}:00 ${am ? "am" : "pm"}`,
+          value: n,
+        };
+      });
+    }
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    return Array.from({ length: days }, (_, i) => {
+      const d = new Date(start); d.setDate(d.getDate() + i);
+      const n = rows.filter((r) => {
+        const t = new Date(r.scheduled_for);
+        return t.getFullYear() === d.getFullYear()
+          && t.getMonth() === d.getMonth()
+          && t.getDate() === d.getDate();
+      }).length;
+      return {
+        label: days > 7 && i % 2 === 1 ? "" : d.toLocaleDateString(undefined, { weekday: "narrow" }),
+        full: d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }),
+        value: n,
+      };
+    });
+  })();
+
+  // Where the range stands. Three parts, which is the cap: a fourth would
+  // need a colour a colourblind reader cannot separate from one already here.
+  const mix: Part[] = [
+    { label: "Written up", value: rows.filter((r) => r.has_diagnosis).length, slot: "s3" },
+    { label: "Confirmed", value: rows.filter((r) => r.status === "confirmed" && !r.has_diagnosis).length, slot: "s1" },
+    { label: "Not yet confirmed", value: waiting, slot: "s2" },
+  ];
+
   return (
     <Page
       title="Today"
@@ -195,6 +244,23 @@ export default function Queue() {
           value={summary?.patients_in_reach ?? "--"}
           meta="reachable through an appointment"
         />
+      </div>
+
+      <div className="viz-row">
+        <section className="panel">
+          <div className="panel-body">
+            <ColumnChart
+              caption={days === 1 ? "When they arrive" : "Load across the range"}
+              unit="appointments"
+              data={buckets}
+            />
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-body">
+            <SegmentBar caption="Where this range stands" parts={mix} />
+          </div>
+        </section>
       </div>
 
       <section className="panel">

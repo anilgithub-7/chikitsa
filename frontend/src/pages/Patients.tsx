@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type Paged, type Patient } from "../lib/api";
 import { formatDate, relative } from "../lib/format";
 import {
-  DataTable, EmptyState, Notice, Page, Pill, type Column,
+  Avatar,DataTable, EmptyState, Notice, Page, Pill, type Column,
 } from "../components/ui";
 import { IconPatients, IconShield } from "../components/icons";
 
@@ -32,13 +32,16 @@ export default function Patients() {
       key: "name",
       header: "Patient",
       cell: (p) => (
-        <>
-          <div className="cell-strong">{p.name}</div>
-          <div className="cell-sub">
-            {p.date_of_birth ? formatDate(p.date_of_birth) : "No date of birth"}
-            {p.blood_group ? ` · ${p.blood_group}` : ""}
+        <div className="cell-person">
+          <Avatar name={p.name} />
+          <div style={{ minWidth: 0 }}>
+            <div className="cell-strong">{p.name}</div>
+            <div className="cell-sub">
+              {p.date_of_birth ? formatDate(p.date_of_birth) : "No date of birth"}
+              {p.blood_group ? ` · ${p.blood_group}` : ""}
+            </div>
           </div>
-        </>
+        </div>
       ),
     },
     {

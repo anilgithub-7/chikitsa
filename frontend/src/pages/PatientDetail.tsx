@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError, type Appointment, type PatientDetail as Chart } from "../lib/api";
 import { formatDate, formatDateTime, relative } from "../lib/format";
+import { ColumnChart, SegmentBar, type Part } from "../components/charts";
 import {
   EmptyState, Modal, Notice, Page, Pill, Stat, StatusPill, Timeline,
   type TimelineItem,
@@ -104,6 +105,33 @@ export default function PatientDetail() {
       text: a.visit_notes || undefined,
     }));
 
+  // Six months of visit counts. Short enough that every column is a month a
+  // reader remembers, long enough to show a pattern.
+  const months = (() => {
+    const now = new Date();
+    return Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+      const n = chart.appointments.filter((a) => {
+        const t = new Date(a.scheduled_for);
+        return t.getFullYear() === d.getFullYear() && t.getMonth() === d.getMonth();
+      }).length;
+      return {
+        label: d.toLocaleDateString(undefined, { month: "narrow" }),
+        full: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+        value: n,
+      };
+    });
+  })();
+
+  // Attended / still to come / did not happen. Cancelled and no-show are one
+  // part on purpose: to the person reading a chart they are the same fact,
+  // and splitting them would need a fourth colour this palette does not have.
+  const outcome: Part[] = [
+    { label: "Attended", value: chart.appointments.filter((a) => a.status === "completed").length, slot: "s3" },
+    { label: "Still to come", value: chart.appointments.filter((a) => a.status === "scheduled" || a.status === "confirmed").length, slot: "s1" },
+    { label: "Did not happen", value: chart.appointments.filter((a) => a.status === "cancelled" || a.status === "no_show").length, slot: "s2" },
+  ];
+
   return (
     <Page
       title={chart.name}
@@ -126,6 +154,20 @@ export default function PatientDetail() {
         <Stat icon={<IconCheck />} label="Next"
               value={chart.next_appointment ? relative(chart.next_appointment) : "—"}
               meta={chart.next_appointment ? formatDate(chart.next_appointment) : "nothing booked"} />
+      </div>
+
+      <div className="viz-row">
+        <section className="panel">
+          <div className="panel-body">
+            <ColumnChart caption="Visits over the last six months"
+                         unit="visits" data={months} />
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-body">
+            <SegmentBar caption="How these visits ended" parts={outcome} />
+          </div>
+        </section>
       </div>
 
       <div className="grid-2">

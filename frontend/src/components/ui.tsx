@@ -315,3 +315,22 @@ export function ConfirmDialog(
     </Modal>
   );
 }
+
+/**
+ * Initials, where a face would be.
+ *
+ * One tint for everyone, not a colour derived from the name. A per-name hue
+ * looks livelier for about a day, and then two patients on the same screen
+ * come out the same shade and the colour starts to look like it means
+ * something it does not. Here the shape carries the identity and the colour
+ * carries nothing, which is the honest arrangement.
+ */
+export function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md" }) {
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("") || "?";
+  return <span className="avatar" data-size={size} aria-hidden="true">{initials}</span>;
+}

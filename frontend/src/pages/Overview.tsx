@@ -5,6 +5,7 @@ import {
   type Summary,
 } from "../lib/api";
 import { formatDate, formatDateTime, relative } from "../lib/format";
+import { BarList, Meter } from "../components/charts";
 import {
   DataTable, EmptyState, Notice, Page, Pill, Stat, StatusPill, type Column,
 } from "../components/ui";
@@ -76,6 +77,11 @@ export default function Overview() {
     { key: "status", header: "Status", cell: (a) => <StatusPill status={a.status} /> },
   ];
 
+  // Visits attended, against the total. A subtraction rather than its own
+  // count, so it can never disagree with the figure the stat row shows.
+  const upcoming = summary?.upcoming_appointments ?? 0;
+  const total = summary?.total_appointments ?? 0;
+
   return (
     <Page
       title="Overview"
@@ -120,6 +126,35 @@ export default function Overview() {
         <Stat icon={<IconPill />} label="Prescriptions"
               value={loading ? "--" : summary?.prescriptions ?? 0}
               meta="with dosage" />
+      </div>
+
+      <div className="viz-row">
+        <section className="panel">
+          <div className="panel-body">
+            <BarList
+              caption="How long each course runs"
+              unit="days"
+              rows={prescriptions.map((x) => ({
+                label: x.medicine_name,
+                value: x.duration_days,
+                note: `${x.medicine_name} — ${x.dosage}`,
+              }))}
+            />
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-body">
+            <Meter
+              caption="Your visits so far"
+              value={Math.max(0, total - upcoming)}
+              total={total}
+              noun="visits"
+              hint={upcoming > 0
+                ? `${upcoming} still to come.`
+                : "Nothing booked at the moment."}
+            />
+          </div>
+        </section>
       </div>
 
       <section className="panel" style={{ marginBottom: 18 }}>
