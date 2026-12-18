@@ -1,103 +1,212 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Appointment, type Paged, type Summary } from "../lib/api";
-import { formatDateTime, relative } from "../lib/format";
-import { Empty, Page, StatusTag } from "../components/Page";
-import { useAuth } from "../lib/auth";
+import {
+  api, type Appointment, type Diagnosis, type Paged, type Prescription,
+  type Summary,
+} from "../lib/api";
+import { formatDate, formatDateTime, relative } from "../lib/format";
+import {
+  DataTable, EmptyState, Notice, Page, Pill, Stat, StatusPill, type Column,
+} from "../components/ui";
+import {
+  IconCalendar, IconChat, IconDirectory, IconPill, IconShield,
+  IconStethoscope,
+} from "../components/icons";
 
+/**
+ * The patient's landing page. A doctor never reaches this route — the router
+ * sends them to the queue — so this page can speak in the second person
+ * throughout instead of hedging between two audiences.
+ */
 export default function Overview() {
-  const { user } = useAuth();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [diagnoses, setDiagnoses] = useState<Diagnosis[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     Promise.all([
       api.get<Summary>("/api/summary/"),
-      api.get<Paged<Appointment>>("/api/appointments/?upcoming=1&status=scheduled"),
+      api.get<Paged<Appointment>>("/api/appointments/?upcoming=1"),
+      api.get<Paged<Prescription>>("/api/prescriptions/"),
+      api.get<Paged<Diagnosis>>("/api/diagnoses/"),
     ])
-      .then(([s, a]) => { setSummary(s); setAppointments(a.results); })
-      .catch((e) => setError(e.message));
+      .then(([s, a, p, d]) => {
+        setSummary(s);
+        setAppointments(a.results);
+        setPrescriptions(p.results);
+        setDiagnoses(d.results);
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Could not load your records."))
+      .finally(() => setLoading(false));
   }, []);
 
-  const isClinician = user?.role !== "patient";
+  const next = appointments[0];
+
+  const columns: Column<Appointment>[] = [
+    {
+      key: "when",
+      header: "When",
+      cell: (a) => (
+        <>
+          <div className="cell-strong">{formatDateTime(a.scheduled_for)}</div>
+          <div className="cell-sub">{relative(a.scheduled_for)}</div>
+        </>
+      ),
+    },
+    {
+      key: "doctor",
+      header: "Doctor",
+      cell: (a) => (
+        <>
+          <div className="cell-strong">{a.doctor_name}</div>
+          <div className="cell-sub">{a.specialty}</div>
+        </>
+      ),
+    },
+    { key: "where", header: "Where", cell: (a) => a.hospital_name },
+    {
+      key: "reason",
+      header: "Reason",
+      cell: (a) => <span className="cell-sub">{a.reason || "—"}</span>,
+    },
+    { key: "status", header: "Status", cell: (a) => <StatusPill status={a.status} /> },
+  ];
 
   return (
     <Page
       title="Overview"
-      note={isClinician ? "Appointments booked with you" : "Your clinic record at a glance"}
+      note="Your clinic record at a glance"
+      actions={
+        <>
+          <Link to="/assistant" className="btn"><IconChat />Ask</Link>
+          <Link to="/directory" className="btn btn-primary"><IconCalendar />Book</Link>
+        </>
+      }
     >
-      {error && <div className="notice notice-stop">{error}</div>}
+      <Notice tone="danger">{error}</Notice>
+
+      {next && (
+        <section className="panel panel-accent" style={{ marginBottom: 20 }}>
+          <div className="panel-body row row-wrap" style={{ gap: 16 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="stat-label">Next appointment</div>
+              <div style={{ fontSize: 19, fontWeight: 580, marginTop: 4, letterSpacing: "-0.02em" }}>
+                {next.doctor_name} · {formatDateTime(next.scheduled_for)}
+              </div>
+              <div className="muted small" style={{ marginTop: 2 }}>
+                {next.specialty} at {next.hospital_name} · {relative(next.scheduled_for)}
+                {next.reason ? ` · ${next.reason}` : ""}
+              </div>
+            </div>
+            <StatusPill status={next.status} />
+          </div>
+        </section>
+      )}
 
       <div className="stat-row">
-        <div className="stat">
-          <div className="stat-label">Upcoming</div>
-          <div className="stat-value">{summary?.upcoming_appointments ?? "--"}</div>
-          <div className="stat-meta">scheduled appointments</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">All visits</div>
-          <div className="stat-value">{summary?.total_appointments ?? "--"}</div>
-          <div className="stat-meta">on record</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Diagnoses</div>
-          <div className="stat-value">{summary?.diagnoses ?? "--"}</div>
-          <div className="stat-meta">recorded by a clinician</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Prescriptions</div>
-          <div className="stat-value">{summary?.prescriptions ?? "--"}</div>
-          <div className="stat-meta">with dosage</div>
-        </div>
-        {isClinician && (
-          <div className="stat">
-            <div className="stat-label">Patients</div>
-            <div className="stat-value">{summary?.patients_in_reach ?? "--"}</div>
-            <div className="stat-meta">reachable through an appointment</div>
-          </div>
-        )}
+        <Stat tone="accent" icon={<IconCalendar />} label="Upcoming"
+              value={loading ? "--" : summary?.upcoming_appointments ?? 0}
+              meta="scheduled or confirmed" />
+        <Stat icon={<IconCalendar />} label="All visits"
+              value={loading ? "--" : summary?.total_appointments ?? 0}
+              meta="on record" />
+        <Stat icon={<IconStethoscope />} label="Diagnoses"
+              value={loading ? "--" : summary?.diagnoses ?? 0}
+              meta="recorded by a clinician" />
+        <Stat icon={<IconPill />} label="Prescriptions"
+              value={loading ? "--" : summary?.prescriptions ?? 0}
+              meta="with dosage" />
       </div>
 
-      <section className="panel">
+      <section className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-head">
-          <h2>Next appointments</h2>
-          <Link to="/directory" className="btn">Book another</Link>
+          <IconCalendar />
+          <h2>Coming up</h2>
+          <Link to="/records" className="btn btn-sm btn-quiet">All visits</Link>
         </div>
-        {appointments.length === 0 ? (
-          <Empty title="Nothing scheduled">
-            <p style={{ fontSize: 13 }}>
-              Find a doctor in the <Link to="/directory">directory</Link>, or just
-              ask the <Link to="/assistant">assistant</Link>.
-            </p>
-          </Empty>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>When</th><th>Doctor</th><th>Where</th><th>Reason</th><th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {appointments.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <div className="cell-strong">{formatDateTime(a.scheduled_for)}</div>
-                    <div className="cell-sub">{relative(a.scheduled_for)}</div>
-                  </td>
-                  <td>
-                    <div className="cell-strong">{a.doctor_name}</div>
-                    <div className="cell-sub">{a.specialty}</div>
-                  </td>
-                  <td>{a.hospital_name}</td>
-                  <td className="cell-sub">{a.reason || "--"}</td>
-                  <td><StatusTag status={a.status} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          columns={columns}
+          rows={appointments}
+          loading={loading}
+          rowKey={(a) => a.id}
+          empty={
+            <EmptyState icon={<IconCalendar />} title="Nothing scheduled"
+              action={
+                <Link to="/directory" className="btn btn-primary">
+                  <IconDirectory />Find a doctor
+                </Link>
+              }
+            >
+              <p>Book from the directory, or just ask the assistant to do it.</p>
+            </EmptyState>
+          }
+        />
       </section>
+
+      <div className="grid-2">
+        <section className="panel">
+          <div className="panel-head">
+            <IconPill />
+            <h2>Current prescriptions</h2>
+          </div>
+          {prescriptions.length === 0 ? (
+            <EmptyState icon={<IconPill />} title="Nothing prescribed" />
+          ) : (
+            <table>
+              <tbody>
+                {prescriptions.slice(0, 5).map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <div className="cell-strong">{p.medicine_name}</div>
+                      <div className="cell-sub">{p.dosage}</div>
+                    </td>
+                    <td className="cell-sub">{p.for_condition}</td>
+                    <td className="num">{p.duration_days} d</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <IconStethoscope />
+            <h2>Recent diagnoses</h2>
+          </div>
+          {diagnoses.length === 0 ? (
+            <EmptyState icon={<IconStethoscope />} title="Nothing recorded" />
+          ) : (
+            <table>
+              <tbody>
+                {diagnoses.slice(0, 5).map((d) => (
+                  <tr key={d.id}>
+                    <td>
+                      <div className="cell-strong">{d.disease_name}</div>
+                      <div className="cell-sub">{d.doctor_name}</div>
+                    </td>
+                    <td><Pill mono>{d.icd10_code || "—"}</Pill></td>
+                    <td className="cell-sub">{formatDate(d.recorded_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      </div>
+
+      <div className="footnote">
+        <IconShield />
+        <span>
+          Everything here was entered by a clinician. The assistant can read it
+          and book or cancel an appointment for you — it cannot diagnose you or
+          change a prescription.
+        </span>
+      </div>
     </Page>
   );
 }

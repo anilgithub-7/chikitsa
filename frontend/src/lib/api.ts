@@ -148,6 +148,8 @@ export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined }),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: "PUT", body: body ? JSON.stringify(body) : undefined }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
@@ -171,9 +173,16 @@ export interface Appointment {
   specialty: string;
   hospital_name: string;
   scheduled_for: string;
-  status: "scheduled" | "completed" | "cancelled" | "no_show";
+  status: AppointmentStatus;
   reason: string;
+  visit_notes: string;
+  /** Whether this visit has been written up. The queue needs it; a patient
+   *  only ever sees it as "notes available". */
+  has_diagnosis: boolean;
 }
+
+export type AppointmentStatus =
+  | "scheduled" | "confirmed" | "completed" | "cancelled" | "no_show";
 
 export interface Diagnosis {
   id: number;
@@ -181,7 +190,6 @@ export interface Diagnosis {
   icd10_code: string;
   notes: string;
   recorded_at: string;
-  scheduled_for: string;
   doctor_name: string;
 }
 
@@ -229,7 +237,89 @@ export interface AgentReply {
   ms: number;
   checks: string[];
   grounding_suppressed: boolean;
+  /** A write the agent wants to make and has *not* made. Redeem it through
+   *  POST /api/agent/confirm/ or let it expire. */
+  pending_action: PendingAction | null;
+}
+
+/** The sentence in `summary` is composed from a fixed template server-side,
+ *  not by the model: the description of a clinical change should not itself
+ *  be generated text. */
+export interface PendingAction {
+  tool: string;
+  arguments: Record<string, unknown>;
+  summary: string;
+  token: string;
+}
+
+export interface ConfirmReply {
+  conversation_id: number;
+  answer: string;
+  tool: string;
+  result: unknown;
+  ok: boolean;
 }
 
 export interface ToolInfo { name: string; description: string; writes: boolean }
 export interface ToolList { role: string; scope: string; tools: ToolInfo[]; tools_total: number }
+
+// --- the doctor side -------------------------------------------------------
+
+export interface Patient {
+  id: number;
+  name: string;
+  date_of_birth: string | null;
+  blood_group: string;
+  appointment_count: number;
+  last_seen: string | null;
+  next_appointment: string | null;
+}
+
+export interface PatientDetail extends Patient {
+  emergency_contact: string;
+  appointments: Appointment[];
+  diagnoses: Diagnosis[];
+  prescriptions: Prescription[];
+}
+
+export interface Disease {
+  id: number;
+  name: string;
+  icd10_code: string;
+  typical_symptoms: string;
+}
+
+export interface Medicine {
+  id: number;
+  name: string;
+  generic_name: string;
+  form: string;
+  strength: string;
+  treats_names: string[];
+}
+
+// --- conversations ---------------------------------------------------------
+
+export interface Conversation {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ConversationMessage {
+  id: number;
+  role: string;
+  content: string;
+  refused: boolean;
+  category: string;
+  grounding_suppressed: boolean;
+  tool_calls: ToolCall[];
+  latency_ms: number;
+  created_at: string;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ConversationMessage[];
+}

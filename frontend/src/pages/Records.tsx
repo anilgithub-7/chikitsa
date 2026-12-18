@@ -3,7 +3,8 @@ import {
   api, type Appointment, type Diagnosis, type Paged, type Prescription,
 } from "../lib/api";
 import { formatDate, formatDateTime, relative } from "../lib/format";
-import { Empty, Page, StatusTag } from "../components/Page";
+import { EmptyState, Notice, Page, Pill, StatusPill } from "../components/ui";
+import { IconCalendar, IconNotes, IconPill, IconShield } from "../components/icons";
 
 type Tab = "visits" | "diagnoses" | "prescriptions";
 
@@ -50,19 +51,13 @@ export default function Records() {
 
   return (
     <Page title="My records" note="Everything a clinician has recorded for you">
-      {error && <div className="notice notice-stop">{error}</div>}
+      <Notice tone="danger">{error}</Notice>
 
-      <div style={{ display: "flex", gap: 2, marginBottom: 14 }}>
+      <div className="segmented" role="group" aria-label="Record type"
+           style={{ marginBottom: 16 }}>
         {tabs.map(([key, label, count]) => (
-          <button
-            key={key}
-            className={`btn ${tab === key ? "" : "btn-quiet"}`}
-            onClick={() => setTab(key)}
-          >
-            {label}
-            <span style={{ color: "var(--ink-faint)", fontVariantNumeric: "tabular-nums" }}>
-              {count}
-            </span>
+          <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
+            {label}<span className="count">{count}</span>
           </button>
         ))}
       </div>
@@ -70,7 +65,7 @@ export default function Records() {
       <section className="panel">
         {tab === "visits" && (
           appointments.length === 0
-            ? <Empty title="No visits on record" />
+            ? <EmptyState icon={<IconCalendar />} title="No visits on record" />
             : (
               <table>
                 <thead>
@@ -88,7 +83,7 @@ export default function Records() {
                         <div className="cell-sub">{a.specialty} · {a.hospital_name}</div>
                       </td>
                       <td className="cell-sub">{a.reason || "--"}</td>
-                      <td><StatusTag status={a.status} /></td>
+                      <td><StatusPill status={a.status} /></td>
                       <td style={{ textAlign: "right" }}>
                         {a.status === "scheduled" && (
                           <button className="btn btn-quiet" disabled={busyId === a.id}
@@ -106,7 +101,7 @@ export default function Records() {
 
         {tab === "diagnoses" && (
           diagnoses.length === 0
-            ? <Empty title="No diagnoses on record" />
+            ? <EmptyState icon={<IconNotes />} title="No diagnoses on record" />
             : (
               <table>
                 <thead>
@@ -116,7 +111,7 @@ export default function Records() {
                   {diagnoses.map((d) => (
                     <tr key={d.id}>
                       <td className="cell-strong">{d.disease_name}</td>
-                      <td><span className="tag">{d.icd10_code || "--"}</span></td>
+                      <td><Pill mono>{d.icd10_code || "—"}</Pill></td>
                       <td>{d.doctor_name}</td>
                       <td className="cell-sub">{formatDate(d.recorded_at)}</td>
                       <td className="cell-sub">{d.notes || "--"}</td>
@@ -129,7 +124,7 @@ export default function Records() {
 
         {tab === "prescriptions" && (
           prescriptions.length === 0
-            ? <Empty title="No prescriptions on record" />
+            ? <EmptyState icon={<IconPill />} title="No prescriptions on record" />
             : (
               <table>
                 <thead>
@@ -150,10 +145,13 @@ export default function Records() {
         )}
       </section>
 
-      <p style={{ marginTop: 12, fontSize: 12.5, color: "var(--ink-faint)" }}>
-        This is a record of what a clinician entered. It is not advice, and the
-        assistant will not change a prescription.
-      </p>
+      <div className="footnote">
+        <IconShield />
+        <span>
+          This is a record of what a clinician entered. It is not advice, and
+          the assistant will not change a prescription.
+        </span>
+      </div>
     </Page>
   );
 }

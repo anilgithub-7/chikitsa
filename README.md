@@ -12,7 +12,7 @@ Each of those is a section below, with what replaced it and how it is tested.
 ```
 FastAPI · SQLAlchemy 2 · Alembic · React 19 + TypeScript
 Ollama (qwen2.5:3b-instruct, llama-guard3:1b)
-195 tests · SQLite for development, Postgres via DATABASE_URL
+271 tests · SQLite for development, Postgres via DATABASE_URL
 ```
 
 ---
@@ -303,7 +303,7 @@ to be rotated, not deleted. (I know: this repository's predecessor shipped one.)
 curl localhost:8000/api/health/
 # {"database":"ok","provider":"ok","chat_model":"ok","guard_model":"ok"}
 
-cd backend && python -m pytest        # 195 passed
+cd backend && python -m pytest        # 271 passed
 ```
 
 A missing guard model makes `/api/health/` return 503, not a warning: without
@@ -385,18 +385,51 @@ backend/
     deps.py         current_user, current_scope, rate limiting
     seed.py         demo clinic; refuses to invent a password
     agent/
-      tools.py          10 tools; none takes an identity argument
+      tools.py          15 tools; none takes an identity argument
       orchestrator.py   the loop: classify, plan, call, classify, answer
       guardrails.py     two layers, fails closed both directions
       grounding.py      does the answer name anyone the records didn't?
+      confirmation.py   a mutating tool is proposed, not performed
     routers/        auth, clinic, agent, health
   alembic/          migrations, generated from the models
-  tests/            195 tests; none of them needs Ollama running
+  tests/            271 tests; none of them needs Ollama running
 frontend/
   src/lib/          api client, auth context, formatting
-  src/pages/        overview, assistant, records, directory
+  src/components/   Shell (role-aware nav), ui (tables, pills, modals),
+                    feedback (toasts, stepper, animated figures)
+  src/pages/        patient:   overview, records, directory
+                    clinician: queue, patients, patient detail, write-up
+                    both:      assistant, sign-in
   src/styles.css    design tokens
 ```
+
+### Two sides, and why signing up differs
+
+A patient and a clinician get different route tables, not the same pages with
+things hidden — a hidden link is still a link, and the nav is derived from
+`user.role` rather than rendered in full and styled away.
+
+Signing **in** is one endpoint for everyone; the role comes from the database.
+Signing **up** is not symmetrical, and deliberately:
+
+| | route | gate |
+|---|---|---|
+| Patient | `POST /api/auth/register/` | open |
+| Clinician | `POST /api/auth/register-clinician/` | `CLINICIAN_SIGNUP_CODE`, issued out of band |
+
+The doctor role is read access to other people's medical records. A
+self-asserted role would hand every patient's history to anyone who can POST
+JSON — the same confused-deputy mistake the tool layer is built to avoid, only
+worse, because it needs no model to go wrong. So `role` is set by the handler
+on **both** routes and never read from the request, and the clinician route is
+gated on a shared secret compared with `hmac.compare_digest`.
+
+An unset code **closes** the route rather than opening it: a deployment that
+has not configured one has not decided to allow clinician self-signup.
+
+`GET /api/auth/clinics/` is the one unscoped clinic read in the codebase — the
+signup form needs a hospital list before anyone holds a token. It returns id,
+name and city, and nothing else.
 
 ## Notes on what this is not
 

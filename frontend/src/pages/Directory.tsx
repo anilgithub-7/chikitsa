@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type Doctor, type Paged } from "../lib/api";
-import { Empty, Page } from "../components/Page";
-import { IconCalendar } from "../components/icons";
+import { EmptyState, Notice, Page, Pill } from "../components/ui";
+import { IconCalendar, IconDirectory } from "../components/icons";
 import { formatDateTime } from "../lib/format";
 import { useAuth } from "../lib/auth";
 
@@ -29,7 +29,7 @@ export default function Directory() {
 
   return (
     <Page title="Find a doctor" note="Directory for every hospital in the clinic group">
-      {error && <div className="notice notice-stop">{error}</div>}
+      <Notice tone="danger">{error}</Notice>
 
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
         <div className="field" style={{ marginBottom: 0, minWidth: 190 }}>
@@ -48,7 +48,9 @@ export default function Directory() {
 
       <section className="panel">
         {doctors.length === 0 ? (
-          <Empty title="No doctors match that" />
+          <EmptyState icon={<IconDirectory />} title="No doctors match that">
+            <p>Clear a filter and try again.</p>
+          </EmptyState>
         ) : (
           <table>
             <thead>
@@ -69,7 +71,7 @@ export default function Directory() {
                   <td className="num">Rs {Number(d.consultation_fee).toLocaleString("en-IN")}</td>
                   <td style={{ textAlign: "right" }}>
                     {user?.role === "patient" && (
-                      <button className="btn" onClick={() => { setBooking(d); setError(""); }}>
+                      <button className="btn btn-sm" onClick={() => { setBooking(d); setError(""); }}>
                         <IconCalendar />Book
                       </button>
                     )}
@@ -124,8 +126,8 @@ function BookingPanel({ doctor, onClose }: { doctor: Doctor; onClose: () => void
         <button className="btn btn-quiet" onClick={onClose}>Close</button>
       </div>
       <div className="panel-body">
-        {message && <div className="notice" style={{ color: "var(--accent)" }}>{message}</div>}
-        {error && <div className="notice notice-stop">{error}</div>}
+        <Notice tone="ok">{message}</Notice>
+        <Notice tone="danger">{error}</Notice>
 
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
           <div className="field" style={{ marginBottom: 0 }}>
@@ -147,7 +149,7 @@ function BookingPanel({ doctor, onClose }: { doctor: Doctor; onClose: () => void
           <div style={{ marginTop: 14 }}>
             <div className="stat-label" style={{ marginBottom: 6 }}>Already booked</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {taken.map((t) => <span key={t} className="tag">{formatDateTime(t)}</span>)}
+              {taken.map((t) => <Pill key={t}>{formatDateTime(t)}</Pill>)}
             </div>
             <p className="field-hint" style={{ marginTop: 8 }}>
               Times only. The directory never shows who holds a slot.

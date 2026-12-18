@@ -6,7 +6,9 @@ interface AuthValue {
   user: User | null;
   loading: boolean;
   signIn: (username: string, password: string) => Promise<void>;
-  signUp: (payload: Record<string, unknown>) => Promise<void>;
+  /** `path` picks the registration route. Both set the role server-side;
+   *  neither takes one from the payload. */
+  signUp: (payload: Record<string, unknown>, path?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -35,8 +37,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user);
   }, []);
 
-  const signUp = useCallback(async (payload: Record<string, unknown>) => {
-    const result = await api.post<{ token: string; user: User }>("/api/auth/register/", payload);
+  const signUp = useCallback(async (
+    payload: Record<string, unknown>,
+    path = "/api/auth/register/",
+  ) => {
+    const result = await api.post<{ token: string; user: User }>(path, payload);
     token.set(result.token);
     setUser(result.user);
   }, []);
