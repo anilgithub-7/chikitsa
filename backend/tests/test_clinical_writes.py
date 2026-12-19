@@ -296,3 +296,57 @@ def test_no_write_schema_accepts_an_identity_argument():
     for model in (DiagnosisIn, PrescriptionIn, VisitNotesIn):
         named = banned & set(model.model_fields)
         assert not named, f"{model.__name__} accepts an identity field: {sorted(named)}"
+
+
+def test_last_seen_is_never_a_date_in_the_future(signed_in, clinic, db):
+    """A visit that has not happened cannot be when you last saw someone.
+
+    The bug: an appointment dated next week and marked ``completed`` -- a
+    write-up run before the clock caught up -- showed on the patient list as
+    "Last seen: in 3 days". ``last_seen`` was reading the complement of
+    "upcoming", which means *not still ahead of you* and is the right rule
+    for a past-appointments list but the wrong one for this: ``completed``
+    is not an active status, so the complement swept the row in and
+    ``max()`` picked the furthest date.
+    """
+    from app.models import Appointment
+    soon = datetime.now(timezone.utc) + timedelta(days=3)
+    db.add(Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=soon, reason="written up early",
+        status=AppointmentStatus.COMPLETED.value,
+    ))
+    db.commit()
+
+    row = next(
+        r for r in signed_in(clinic["doc_a"].user).get("/api/patients/").json()["results"]
+        if r["name"] == "Pat Alpha"
+    )
+    assert row["last_seen"] is not None
+    assert datetime.fromisoformat(row["last_seen"]) < datetime.now(timezone.utc), (
+        f"last_seen is in the future: {row['last_seen']}"
+    )
+
+
+def test_last_seen_ignores_a_visit_nobody_attended(signed_in, clinic, db):
+    """A cancelled visit is not a seeing, even once its date has passed."""
+    from app.models import Appointment
+    db.add(Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) - timedelta(hours=1),
+        reason="called off", status=AppointmentStatus.CANCELLED.value,
+    ))
+    db.commit()
+
+    row = next(
+        r for r in signed_in(clinic["doc_a"].user).get("/api/patients/").json()["results"]
+        if r["name"] == "Pat Alpha"
+    )
+    # The cancelled hour-ago slot is the most recent row whose time has
+    # passed. The honest answer is the visit that actually happened, which
+    # the fixture puts 30 days back -- so assert that, not merely "older
+    # than an hour", which the wrong answer also satisfies by a millisecond.
+    seen = datetime.fromisoformat(row["last_seen"])
+    assert seen < datetime.now(timezone.utc) - timedelta(days=29), (
+        f"last_seen picked up the cancelled visit: {seen}"
+    )

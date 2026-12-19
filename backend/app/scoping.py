@@ -165,6 +165,15 @@ def visible_appointment_ids(scope: Scope) -> Select:
     return appointments(scope).with_only_columns(Appointment.id)
 
 
+#: The statuses that mean the visit did not take place.
+#:
+#: Also the statuses that close an appointment to clinical writing, further
+#: down, and that is not a coincidence worth splitting into two tuples: a
+#: visit you cannot write a diagnosis for is exactly a visit that did not
+#: happen.
+_DID_NOT_HAPPEN = (AppointmentStatus.CANCELLED.value, AppointmentStatus.NO_SHOW.value)
+
+
 def upcoming(stmt: Select) -> Select:
     """Narrow an appointment query to appointments that have not happened yet.
 
@@ -231,9 +240,34 @@ def next_appointment_per_patient(scope: Scope) -> Select:
     )
 
 
+def has_taken_place(stmt: Select) -> Select:
+    """Narrow to visits that actually happened.
+
+    **Not** the complement of :func:`upcoming`, and the gap between the two
+    is a real bug this remembers. ``already_happened`` means *not still
+    ahead of you*, which is the right question for a "past appointments"
+    list: a cancelled visit next Tuesday belongs there, because nobody is
+    going to it. It is the wrong question for "when did I last see this
+    person", and the two were sharing an answer.
+
+    The patient list showed **"Last seen: in 3 days"**. The row behind it was
+    an appointment dated next week and marked completed -- a write-up run
+    before the clock caught up -- and since ``completed`` is not an active
+    status, the complement swept it in and ``max()`` picked it.
+
+    A visit that has not happened yet cannot be when you last saw someone,
+    whatever its status says; neither can one nobody attended. So this asks
+    for both: the time has passed, and the visit was not cancelled or missed.
+    """
+    return stmt.where(
+        Appointment.scheduled_for < datetime.now(timezone.utc),
+        Appointment.status.notin_(_DID_NOT_HAPPEN),
+    )
+
+
 def last_seen_per_patient(scope: Scope) -> Select:
-    """``(patient_id, most recent past appointment)``, the complement of the above."""
-    return already_happened(
+    """``(patient_id, the most recent visit that actually took place)``."""
+    return has_taken_place(
         select(Appointment.patient_id, func.max(Appointment.scheduled_for))
         .where(Appointment.id.in_(visible_appointment_ids(scope)))
         .group_by(Appointment.patient_id)
@@ -256,7 +290,7 @@ def visit_count_per_patient(scope: Scope) -> Select:
 
 #: An appointment in one of these states is closed to clinical writing: the
 #: visit did not happen, so it does not acquire a diagnosis afterwards.
-_CLOSED = (AppointmentStatus.CANCELLED.value, AppointmentStatus.NO_SHOW.value)
+_CLOSED = _DID_NOT_HAPPEN
 
 
 def writable_appointments(scope: Scope) -> Select:
