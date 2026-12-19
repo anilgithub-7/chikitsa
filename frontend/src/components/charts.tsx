@@ -185,6 +185,26 @@ export function SegmentBar({ parts, caption, total }: {
     );
   }
 
+  // One part is not a split. A bar filled end to end states only that the
+  // single category is the whole of it, which a sentence says faster and
+  // without looking like a chart that failed to load.
+  if (shown.length === 1) {
+    return (
+      <figure className="viz">
+        <figcaption className="viz-cap"><span>{caption}</span></figcaption>
+        <p className="viz-only">
+          <i className="viz-dot" data-slot={shown[0].slot} aria-hidden="true" />
+          {/* One span, not loose text nodes: the parent is a flex row, and
+              each bare node would become its own item with a gap before it --
+              which put a space in front of the full stop. */}
+          <span>
+            All {sum} {sum === 1 ? "visit" : "visits"}: <b>{shown[0].label.toLowerCase()}</b>.
+          </span>
+        </p>
+      </figure>
+    );
+  }
+
   return (
     <figure className="viz">
       <figcaption className="viz-cap">

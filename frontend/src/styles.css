@@ -793,6 +793,10 @@ td.right, th.right { text-align: right; }
 }
 
 .aside { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 84px; }
+/* Only the capability list scrolls, not the whole column. Clipping the
+   column cut the panel above it off mid-sentence, which reads as a broken
+   layout rather than as something you can scroll. */
+.cap-scroll { max-height: min(46vh, 420px); overflow-y: auto; scrollbar-width: thin; }
 .aside .panel-body { padding: 14px 16px; }
 .tool-line { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .tool-line:last-child { border-bottom: none; }
@@ -1234,7 +1238,7 @@ tbody tr.is-clickable:hover td:first-child::before { transform: scaleY(1); }
   --s1: #257de0;   /* blue   */
   --s2: #f47230;   /* orange */
   --s3: #00b894;   /* aqua   */
-  --viz-grid: #ececf3;
+  --viz-grid: #e4e4ef;
 }
 :root[data-theme="dark"] {
   /* The same three hues re-stepped for the dark surface, not an auto-flip:
@@ -1359,6 +1363,9 @@ tbody tr.is-clickable:hover td:first-child::before { transform: scaleY(1); }
 .viz-row {
   display: grid; gap: 15px; margin-bottom: 15px;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  /* Size each card to its own content. Stretching them to match left the
+     shorter one as a tall empty box with a legend stranded at the top. */
+  align-items: start;
 }
 @media (max-width: 900px) { .viz-row { grid-template-columns: minmax(0, 1fr); } }
 
@@ -1396,3 +1403,10 @@ tbody tr.is-clickable:hover td:first-child::before { transform: scaleY(1); }
   user-select: none;
 }
 .avatar[data-size="sm"] { width: 26px; height: 26px; border-radius: 8px; font-size: 10px; }
+
+/* The one-part case: a statement, not a bar filled end to end. */
+.viz-only {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--ink-soft); margin: 0; padding: 4px 0 2px;
+}
+.viz-only b { color: var(--ink); font-weight: 600; }

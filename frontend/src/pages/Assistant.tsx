@@ -349,8 +349,8 @@ export default function Assistant() {
                   ))}
                 </div>
               ) : (
-                <div className="panel-body">
-                  {groupCapabilities(tools.tools).map((g) => (
+                <div className="panel-body cap-scroll">
+                  {groupCapabilities(tools.tools, tools.role).map((g) => (
                     <div key={g.id} className="cap-group">
                       <h3 className="cap-title">{g.title}</h3>
                       {g.note && <p className="cap-note">{g.note}</p>}

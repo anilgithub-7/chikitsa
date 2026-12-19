@@ -22,7 +22,35 @@ export interface Capability {
   say: string;
 }
 
-/** Keyed by the tool name the registry uses. */
+/**
+ * Overrides for tools whose meaning depends on who is asking.
+ *
+ * Three tools are exposed to both roles and mean different things to each.
+ * `list_appointments` returns a patient's own visits and a doctor's booked
+ * clinic; `list_prescriptions` returns what a patient takes and what a doctor
+ * wrote. Describing both with one sentence told doctors about "medicines you
+ * have been prescribed", which is not what the tool returns for them.
+ */
+const DOCTOR_COPY: Record<string, Capability> = {
+  list_appointments: {
+    label: "Appointments booked with you",
+    say: "What appointments are booked with me this week?",
+  },
+  list_diagnoses: {
+    label: "Diagnoses you have recorded",
+    say: "What diagnoses have I recorded recently?",
+  },
+  list_prescriptions: {
+    label: "Prescriptions you have written",
+    say: "What have I prescribed recently?",
+  },
+  cancel_appointment: {
+    label: "Cancel a visit",
+    say: "Cancel appointment 4",
+  },
+};
+
+/** Keyed by the tool name the registry uses. The patient reading. */
 const COPY: Record<string, Capability> = {
   list_my_queue: {
     label: "See who is coming today",
@@ -113,7 +141,7 @@ const GROUPS: GroupSpec[] = [
   },
   {
     id: "records",
-    title: "Your records",
+    title: "Records",
     tools: ["list_appointments", "list_diagnoses", "list_prescriptions"],
   },
   {
@@ -151,7 +179,10 @@ export interface CapabilityGroup {
  * plain wording is a small blemish, whereas one quietly absent from the list
  * would make this page lie about what the agent can do.
  */
-export function groupCapabilities(tools: ToolInfo[]): CapabilityGroup[] {
+export function groupCapabilities(tools: ToolInfo[], role?: string): CapabilityGroup[] {
+  const clinician = role === "doctor" || role === "admin";
+  const copyFor = (name: string): Capability =>
+    (clinician && DOCTOR_COPY[name]) || COPY[name];
   const byName = new Map(tools.map((t) => [t.name, t]));
   const placed = new Set<string>();
   const groups: CapabilityGroup[] = [];
@@ -162,7 +193,7 @@ export function groupCapabilities(tools: ToolInfo[]): CapabilityGroup[] {
       const tool = byName.get(name);
       if (!tool) continue;          // not available to this role
       placed.add(name);
-      items.push({ tool, copy: COPY[name] });
+      items.push({ tool, copy: copyFor(name) });
     }
     if (items.length) {
       groups.push({ id: spec.id, title: spec.title, note: spec.note, items });
