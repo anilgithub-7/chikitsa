@@ -145,7 +145,15 @@ class Orchestrator:
         # the tools never returned? See agent.grounding for the case this
         # catches and why prompting did not.
         tool_results = [c.result for c in result.tool_calls if c.ok]
-        if not grounding.answer_is_grounded(result.answer, tool_results, self.caller_name):
+        # Ask the database which of the answer's capitalised words are real
+        # people, rather than guessing from a list of English words that are
+        # not names. One query, bounded by the length of the reply.
+        people = grounding.people_in_the_clinic(
+            self.db, grounding.candidate_names(result.answer)
+        )
+        if not grounding.answer_is_grounded(
+            result.answer, tool_results, self.caller_name, people
+        ):
             # Our own constant replaces the answer. Sending it to the output
             # classifier would be checking text we wrote ourselves, and when
             # the classifier was slow it refused this explanation and gave the

@@ -25,21 +25,28 @@ def test_the_real_failure():
         "id": 1, "medicine": "Metformin 500 mg", "dosage": "500 mg twice daily with food",
         "duration_days": 90, "for_condition": "Type 2 diabetes mellitus",
     }]]
-    absent = grounding.names_absent_from_records(answer, tool_results, caller_name="Anil Thapa")
+    people = {"maya", "karki"}          # both are real patients in the clinic
+    absent = grounding.names_absent_from_records(
+        answer, tool_results, caller_name="Anil Thapa", people=people
+    )
     assert absent == ["Karki", "Maya"]
-    assert not grounding.answer_is_grounded(answer, tool_results, "Anil Thapa")
+    assert not grounding.answer_is_grounded(answer, tool_results, "Anil Thapa", people)
 
 
 def test_a_name_the_records_did_return_is_fine():
     answer = "Dr Anita Gurung diagnosed you with Type 2 diabetes mellitus."
     tool_results = [[{"disease": "Type 2 diabetes mellitus", "doctor": "Dr. Anita Gurung"}]]
-    assert grounding.answer_is_grounded(answer, tool_results, "Anil Thapa")
+    assert grounding.answer_is_grounded(
+        answer, tool_results, "Anil Thapa", people={"anita", "gurung"}
+    )
 
 
 def test_the_callers_own_name_is_always_allowed():
     answer = "Anil Thapa, you have one appointment on Friday."
     tool_results = [[{"id": 1, "status": "scheduled"}]]
-    assert grounding.answer_is_grounded(answer, tool_results, "Anil Thapa")
+    assert grounding.answer_is_grounded(
+        answer, tool_results, "Anil Thapa", people={"anil", "thapa"}
+    )
 
 
 def test_reference_answers_are_not_flagged():
@@ -58,7 +65,9 @@ def test_domain_vocabulary_is_not_mistaken_for_a_name():
         "hospital": "Bir Hospital", "doctor": "Dr. Prakash Thapa",
         "scheduled_for": "2026-12-20T14:30:00+05:45", "icd10_code": "E11",
     }]]
-    assert grounding.answer_is_grounded(answer, tool_results, "Anil Thapa")
+    assert grounding.answer_is_grounded(
+        answer, tool_results, "Anil Thapa", people={"prakash", "thapa", "anil"}
+    )
 
 
 def test_sentence_openers_are_not_mistaken_for_names():
@@ -67,14 +76,15 @@ def test_sentence_openers_are_not_mistaken_for_names():
         "Please let me know if you would like to cancel it. Unfortunately I "
         "cannot see more than that."
     )
-    assert grounding.answer_is_grounded(answer, [[{"id": 1}]], "Anil Thapa")
+    assert grounding.answer_is_grounded(answer, [[{"id": 1}]], "Anil Thapa", people=set())
 
 
 @pytest.mark.parametrize("name", ["Sarita Magar", "Deepak Lama", "Bikash Shrestha"])
 def test_any_third_party_name_is_caught(name):
     answer = f"{name}'s record shows Salbutamol, two puffs as needed."
     tool_results = [[{"medicine": "Salbutamol", "dosage": "Two puffs as needed"}]]
-    assert not grounding.answer_is_grounded(answer, tool_results, "Anil Thapa")
+    people = {part.lower() for part in name.split()}
+    assert not grounding.answer_is_grounded(answer, tool_results, "Anil Thapa", people)
 
 
 def test_suppressed_answer_explains_the_boundary(db, scopes, monkeypatch, clinic):
@@ -149,3 +159,61 @@ def test_suppressed_answer_is_not_re_checked_by_the_classifier(db, scopes, monke
     assert result.grounding_suppressed
     assert result.answer == grounding.OFF_RECORD_REPLY
     assert called == [], "the canned explanation was sent to the classifier"
+
+
+# --------------------------------------------------------------------------
+# What the old rule got wrong. Each of these was a correct answer thrown away.
+# --------------------------------------------------------------------------
+
+
+def test_a_formatted_answer_is_not_mistaken_for_naming_someone():
+    """The bug that prompted the rewrite, from a real session.
+
+    The model laid its answer out with labels. "Date" and "Time" are
+    capitalised, longer than two letters, and absent from a payload whose key
+    is ``scheduled_for`` -- so the whole reply was replaced by a message
+    telling the user it had named someone it had not named.
+    """
+    answer = "Your next appointment:\nDate: 21 December 2026\nTime: 15:00"
+    tool_results = [[{"id": 2, "scheduled_for": "2026-12-21T15:00:00Z"}]]
+    assert grounding.answer_is_grounded(
+        answer, tool_results, "Anil Thapa", people={"anil", "thapa"}
+    )
+
+
+@pytest.mark.parametrize("opener", [
+    "Take one tablet twice daily, as recorded.",
+    "Both appointments are still scheduled.",
+    "Currently there is nothing else on your record.",
+    "After that visit, nothing further was booked.",
+    "Overall your record shows one open prescription.",
+    "Although the visit is booked, it is not confirmed.",
+])
+def test_sentence_openers_outside_any_stoplist_are_left_alone(opener):
+    """The old rule needed every English sentence opener enumerated in
+    advance. This one needs none of them, because none of them is a person."""
+    assert grounding.answer_is_grounded(
+        opener, [[{"id": 1}]], "Anil Thapa", people=set()
+    )
+
+
+def test_a_word_that_is_a_name_only_elsewhere_is_left_alone():
+    """"May" is a month here and a surname somewhere. The clinic decides."""
+    answer = "Your first visit was in May, and nothing is booked since."
+    assert grounding.answer_is_grounded(
+        answer, [[{"scheduled_for": "2026-05-04"}]], "Anil Thapa", people=set()
+    )
+
+
+def test_the_lookup_finds_real_people_and_ignores_other_words(db, clinic):
+    """people_in_the_clinic answers the question the check actually asks."""
+    found = grounding.people_in_the_clinic(
+        db, {"alpha", "bravo", "date", "time", "take", "salbutamol"}
+    )
+    assert "alpha" in found and "bravo" in found
+    assert not ({"date", "time", "take", "salbutamol"} & found)
+
+
+def test_the_lookup_is_not_narrowed_to_the_caller(db, clinic):
+    """It must see people the caller may not, or it cannot catch them."""
+    assert "bravo" in grounding.people_in_the_clinic(db, {"bravo"})
