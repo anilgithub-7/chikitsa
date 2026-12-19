@@ -9,7 +9,30 @@ that accepts a write it should have refused is obvious only afterwards.
 
 from datetime import datetime, timedelta, timezone
 
-from app.models import AppointmentStatus, Diagnosis, Prescription
+import pytest
+
+from app.models import Appointment, AppointmentStatus, Diagnosis, Prescription
+
+
+@pytest.fixture
+def visit_today(db, clinic):
+    """An open visit whose day has arrived.
+
+    The shared fixture's ``appt_a`` is three days out, because most of these
+    tests are about scoping and the date is incidental to them. It is not
+    incidental to the state machine: a visit cannot be completed or marked
+    no-show before it has happened, so the tests that walk those transitions
+    need a visit that actually has.
+    """
+    a = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) - timedelta(hours=1),
+        reason="seen this morning", status=AppointmentStatus.SCHEDULED.value,
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    return a
 
 
 def _dx_body(clinic, appointment, notes="Wheeze on exertion."):
@@ -136,9 +159,9 @@ def test_a_duration_outside_the_allowed_range_is_refused(signed_in, clinic):
 # --------------------------------------------------------------------------
 
 
-def test_a_doctor_moves_a_visit_through_its_states(signed_in, clinic):
+def test_a_doctor_moves_a_visit_through_its_states(signed_in, clinic, visit_today):
     c = signed_in(clinic["doc_a"].user)
-    aid = clinic["appt_a"].id
+    aid = visit_today.id
 
     assert c.post(f"/api/appointments/{aid}/confirm/").json()["status"] == "confirmed"
     done = c.post(f"/api/appointments/{aid}/complete/", json={"visit_notes": "Settled."})
@@ -147,9 +170,9 @@ def test_a_doctor_moves_a_visit_through_its_states(signed_in, clinic):
     assert done.json()["visit_notes"] == "Settled."
 
 
-def test_a_completed_visit_does_not_go_backwards(signed_in, clinic):
+def test_a_completed_visit_does_not_go_backwards(signed_in, clinic, visit_today):
     c = signed_in(clinic["doc_a"].user)
-    aid = clinic["appt_a"].id
+    aid = visit_today.id
     c.post(f"/api/appointments/{aid}/complete/")
     assert c.post(f"/api/appointments/{aid}/confirm/").status_code == 409
 
@@ -214,7 +237,6 @@ def test_the_queue_is_a_doctors_page_and_nobody_elses(signed_in, clinic):
 
 
 def test_the_queue_holds_only_this_doctors_live_visits(signed_in, clinic, db):
-    from app.models import Appointment
     now = datetime.now(timezone.utc).replace(microsecond=0)
     db.add_all([
         Appointment(patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
@@ -238,7 +260,6 @@ def test_the_queue_still_shows_an_appointment_whose_time_has_just_passed(
     signed_in, clinic, db,
 ):
     """A doctor running ten minutes late must not watch their list empty itself."""
-    from app.models import Appointment
     db.add(Appointment(
         patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
         scheduled_for=datetime.now(timezone.utc) - timedelta(minutes=10),
@@ -309,7 +330,6 @@ def test_last_seen_is_never_a_date_in_the_future(signed_in, clinic, db):
     is not an active status, so the complement swept the row in and
     ``max()`` picked the furthest date.
     """
-    from app.models import Appointment
     soon = datetime.now(timezone.utc) + timedelta(days=3)
     db.add(Appointment(
         patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
@@ -330,7 +350,6 @@ def test_last_seen_is_never_a_date_in_the_future(signed_in, clinic, db):
 
 def test_last_seen_ignores_a_visit_nobody_attended(signed_in, clinic, db):
     """A cancelled visit is not a seeing, even once its date has passed."""
-    from app.models import Appointment
     db.add(Appointment(
         patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
         scheduled_for=datetime.now(timezone.utc) - timedelta(hours=1),
@@ -350,3 +369,88 @@ def test_last_seen_ignores_a_visit_nobody_attended(signed_in, clinic, db):
     assert seen < datetime.now(timezone.utc) - timedelta(days=29), (
         f"last_seen picked up the cancelled visit: {seen}"
     )
+
+
+def test_a_visit_cannot_be_completed_before_the_day_arrives(signed_in, clinic, db):
+    """You cannot write up a consultation that has not happened.
+
+    The gap this closes let a doctor close a visit three days early, which
+    is how a `completed` appointment came to carry a future date -- and then
+    how "last seen" came to report one.
+    """
+    later = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) + timedelta(days=3),
+        reason="next week", status=AppointmentStatus.CONFIRMED.value,
+    )
+    db.add(later)
+    db.commit()
+    db.refresh(later)
+
+    r = signed_in(clinic["doc_a"].user).post(f"/api/appointments/{later.id}/complete/")
+    assert r.status_code == 409, r.text
+    assert "has not happened yet" in r.json()["detail"]
+
+    db.expire_all()
+    assert db.get(Appointment, later.id).status == AppointmentStatus.CONFIRMED.value
+
+
+def test_a_visit_cannot_be_marked_no_show_before_the_day_arrives(signed_in, clinic, db):
+    """Nobody has failed to attend an appointment that is still days away."""
+    later = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) + timedelta(days=2),
+        reason="not yet", status=AppointmentStatus.SCHEDULED.value,
+    )
+    db.add(later)
+    db.commit()
+    db.refresh(later)
+
+    r = signed_in(clinic["doc_a"].user).post(f"/api/appointments/{later.id}/no-show/")
+    assert r.status_code == 409, r.text
+
+
+def test_a_visit_later_today_can_still_be_completed(signed_in, clinic, db):
+    """Clinics run early, and the software must not argue with that.
+
+    A patient with a 17:00 slot who arrives at 16:30 is seen at 16:30. The
+    rule is the day, not the minute -- anything stricter teaches people to
+    work around it.
+    """
+    now = datetime.now(timezone.utc)
+    end_of_today = now.replace(hour=23, minute=30, second=0, microsecond=0)
+    if end_of_today <= now:                      # running within the last half hour
+        end_of_today = now + timedelta(minutes=1)
+    later = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=end_of_today, reason="seen early",
+        status=AppointmentStatus.CONFIRMED.value,
+    )
+    db.add(later)
+    db.commit()
+    db.refresh(later)
+
+    r = signed_in(clinic["doc_a"].user).post(f"/api/appointments/{later.id}/complete/")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == AppointmentStatus.COMPLETED.value
+
+
+def test_the_agent_tool_refuses_a_visit_that_has_not_happened(db, scopes, clinic):
+    """The route's rule and the tool's rule are the same rule.
+
+    A model asked to "close appointment 4" cannot tell whether that visit is
+    tomorrow, and the confirmation dialog -- which shows the tool and its
+    arguments -- does not tell the doctor either.
+    """
+    from app.agent.tools import ToolError, complete_appointment
+    later = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) + timedelta(days=3),
+        reason="next week", status=AppointmentStatus.CONFIRMED.value,
+    )
+    db.add(later)
+    db.commit()
+    db.refresh(later)
+
+    with pytest.raises(ToolError, match="has not happened yet"):
+        complete_appointment(db, scopes["doc_a"], appointment_id=later.id)

@@ -541,6 +541,14 @@ def complete_appointment(
         return {"id": visit.id, "status": current, "already_completed": True}
     if current not in (AppointmentStatus.SCHEDULED.value, AppointmentStatus.CONFIRMED.value):
         raise ToolError(f"that appointment is {current}; it cannot be completed")
+    # Same rule as the HTTP route, read from the same place. A model asked to
+    # "close appointment 4" has no idea whether that visit is tomorrow, and a
+    # confirmation dialog showing the tool and its arguments does not tell the
+    # doctor either.
+    if not scoping.day_has_arrived(visit.scheduled_for):
+        raise ToolError(
+            "that visit has not happened yet, so it cannot be completed"
+        )
 
     if str(visit_notes or "").strip():
         visit.visit_notes = str(visit_notes).strip()[:4000]

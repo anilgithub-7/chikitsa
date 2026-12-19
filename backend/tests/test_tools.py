@@ -267,9 +267,22 @@ def test_a_doctor_cannot_prescribe_against_another_doctors_diagnosis(db, scopes,
 
 
 def test_completing_a_visit_twice_is_idempotent(db, scopes, clinic):
-    first = tools.complete_appointment(db, scopes["doc_a"], clinic["appt_a"].id, "Settled.")
+    # A visit whose day has arrived: a consultation cannot be written up
+    # before it happens, and the fixture's appt_a is three days out.
+    from datetime import datetime, timedelta, timezone
+    from app.models import Appointment, AppointmentStatus
+    visit = Appointment(
+        patient_id=clinic["pat_a"].id, doctor_id=clinic["doc_a"].id,
+        scheduled_for=datetime.now(timezone.utc) - timedelta(hours=1),
+        reason="seen this morning", status=AppointmentStatus.CONFIRMED.value,
+    )
+    db.add(visit)
+    db.commit()
+    db.refresh(visit)
+
+    first = tools.complete_appointment(db, scopes["doc_a"], visit.id, "Settled.")
     assert first["completed"] is True
-    again = tools.complete_appointment(db, scopes["doc_a"], clinic["appt_a"].id)
+    again = tools.complete_appointment(db, scopes["doc_a"], visit.id)
     assert again["already_completed"] is True
     assert again["status"] == "completed"
 

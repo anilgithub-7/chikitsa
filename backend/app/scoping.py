@@ -265,6 +265,31 @@ def has_taken_place(stmt: Select) -> Select:
     )
 
 
+def day_has_arrived(when: datetime) -> bool:
+    """Has the day of this appointment started?
+
+    The rule behind "you cannot close a visit that has not happened". Not
+    *"has the slot begun"*, which would be too strict: clinics run early,
+    a patient with a 17:00 slot who turns up at 16:30 is seen at 16:30, and
+    refusing the write-up until the clock catches up would teach doctors to
+    work around the software. Not *"is it in the past"* either, which is the
+    same rule stated worse.
+
+    The day is the honest unit. Everything inside it is the working session
+    a clinician is actually in; a visit on a later date is one that has not
+    happened, however confident anyone is that it will.
+
+    Naive datetimes are read as UTC, matching the rest of this module --
+    SQLite hands them back without a timezone.
+    """
+    moment = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when
+    tomorrow = (
+        datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        + timedelta(days=1)
+    )
+    return moment < tomorrow
+
+
 def last_seen_per_patient(scope: Scope) -> Select:
     """``(patient_id, the most recent visit that actually took place)``."""
     return has_taken_place(

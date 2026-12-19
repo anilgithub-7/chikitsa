@@ -173,6 +173,15 @@ def _writable(db, scope, appointment_id: int) -> Appointment:
     return a
 
 
+#: Outcomes that are claims about a visit having taken place. Neither can be
+#: known before the day arrives -- you cannot write up a consultation that has
+#: not happened, and you cannot know someone failed to attend it.
+_NEEDS_THE_VISIT_TO_HAVE_HAPPENED = (
+    AppointmentStatus.COMPLETED,
+    AppointmentStatus.NO_SHOW,
+)
+
+
 def _move_to(db, scope, appointment_id: int, target: AppointmentStatus) -> AppointmentOut:
     a = _writable(db, scope, appointment_id)
     now = _status(a.status)
@@ -180,6 +189,14 @@ def _move_to(db, scope, appointment_id: int, target: AppointmentStatus) -> Appoi
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"That appointment is already {now}; it cannot be marked {target.value}.",
+        )
+    if target in _NEEDS_THE_VISIT_TO_HAVE_HAPPENED and not scoping.day_has_arrived(
+        a.scheduled_for
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "That visit has not happened yet, so it cannot be "
+            f"marked {target.value}.",
         )
     a.status = target
     db.commit()
